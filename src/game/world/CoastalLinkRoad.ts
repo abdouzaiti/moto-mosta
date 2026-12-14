@@ -1112,14 +1112,15 @@ export function buildCoastalLinkRoad(
         seaRailMats.push(dummy.matrix.clone());
       }
 
-      if (i % 3 === 0) {
+      // Fit seawall barrier collider tightly to each visible segment so it never juts past corners into parking bays
+      if (horizLen > 0.4) {
         rapier.addStaticBox({
           x: (p.x + nxt.x) * 0.5,
-          y: (p.y + nxt.y) * 0.5 + 1.0,
+          y: (p.y + nxt.y) * 0.5 + 0.9,
           z: (p.z + nxt.z) * 0.5,
-          hx: 0.55,
-          hy: 1.5,
-          hz: 7.4,
+          hx: 0.35,
+          hy: 1.3,
+          hz: horizLen * 0.48,
           rotY: segYaw,
         });
       }
@@ -1311,18 +1312,6 @@ export function buildCoastalLinkRoad(
     }
 
     group.add(pkGroup);
-
-    const islWorldX = pk.centerX - pk.rx * islandX;
-    const islWorldZ = pk.centerZ - pk.rz * islandX;
-    rapier.addStaticBox({
-      x: islWorldX,
-      y: pk.centerY + 0.9,
-      z: islWorldZ,
-      hx: islandW * 0.45,
-      hy: 1.0,
-      hz: islandLen * 0.48,
-      rotY: pk.yaw,
-    });
   }
 
   // =========================================================================

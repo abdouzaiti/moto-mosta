@@ -104,12 +104,14 @@ export class RapierPhysicsWorld {
       const maxExtent = Math.max(o.hx, o.hz) + radius + 1.0;
       if (Math.abs(dx) > maxExtent || Math.abs(dz) > maxExtent) continue;
 
-      // Transform into obstacle local space
-      const rot = -(o.rotY ?? 0);
-      const cosR = Math.cos(rot);
-      const sinR = Math.sin(rot);
-      const lx = dx * cosR - dz * sinR;
-      const lz = dx * sinR + dz * cosR;
+      // Transform into obstacle local space matching Three.js Object3D.rotation.y = rotY:
+      // Forward (local -> world): wx = lx*cos + lz*sin,  wz = -lx*sin + lz*cos
+      // Inverse (world -> local): lx = dx*cos - dz*sin,  lz =  dx*sin + dz*cos
+      const rotY = o.rotY ?? 0;
+      const cosY = Math.cos(rotY);
+      const sinY = Math.sin(rotY);
+      const lx = dx * cosY - dz * sinY;
+      const lz = dx * sinY + dz * cosY;
 
       const cx = Math.max(-o.hx, Math.min(o.hx, lx));
       const cz = Math.max(-o.hz, Math.min(o.hz, lz));
@@ -142,11 +144,9 @@ export class RapierPhysicsWorld {
           }
         }
 
-        // Rotate normal back to world space
-        const invCos = Math.cos(o.rotY ?? 0);
-        const invSin = Math.sin(o.rotY ?? 0);
-        const wnx = nx * invCos - nz * invSin;
-        const wnz = nx * invSin + nz * invCos;
+        // Rotate local push-out normal back to world space using Three.js rotation.y = rotY
+        const wnx = nx * cosY + nz * sinY;
+        const wnz = -nx * sinY + nz * cosY;
 
         rx += wnx * pen;
         rz += wnz * pen;

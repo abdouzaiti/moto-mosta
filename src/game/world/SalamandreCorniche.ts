@@ -983,15 +983,15 @@ export function buildSalamandreCorniche(
         railMatrices.push(dummy.matrix.clone());
       }
 
-      // Add Rapier static seawall collision barrier every 13m so player can ride right up to the railing safely
-      if (Math.floor(d / railSpan) % 5 === 0) {
+      // Fit seawall collision barrier strictly to the visible railing span so it never protrudes onto the promenade
+      if (segLen > 0.3) {
         rapier.addStaticBox({
-          x: px,
-          y: f.y + 1.0,
-          z: pz,
-          hx: 0.45,
-          hy: 1.4,
-          hz: 6.8,
+          x: mx,
+          y: f.y + 0.9,
+          z: mz,
+          hx: 0.35,
+          hy: 1.3,
+          hz: segLen * 0.48,
           rotY: f.yaw,
         });
       }

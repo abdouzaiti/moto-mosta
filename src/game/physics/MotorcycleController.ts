@@ -327,7 +327,7 @@ export class MotorcycleController {
     // 7. Soft coastal water boundary & mountain perimeter protection (no invisible floating walls!)
     const nextGround = sampleGround(nextX, nextZ);
     const nextRoad = roadNetwork.queryRoad(nextX, nextZ);
-    if (!nextRoad.isBridge && nextGround.isWater) {
+    if (!nextRoad.isBridge && !nextRoad.isOnRoad && nextGround.isWater) {
       // Gently steer/push back onto sandy shore rather than plunging under water
       nextX = s.x;
       nextZ = s.z;
