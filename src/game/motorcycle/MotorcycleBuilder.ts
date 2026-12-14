@@ -794,26 +794,27 @@ export function buildMotorcycleRig(
     );
 
     const speedoPod = new THREE.Group();
-    // Local +Z faces backward toward the rider (-Z in bike space), pitched upward 32° toward eyes
-    speedoPod.position.set(0, 1.142, 0.454);
+    // Flush directly over the exact measured klight.glb round gauge pod (center x=0, y=1.111, radius=0.058)
+    // Local +Z points toward rider (-Z bike), tilted upward 25° so top/center/bottom sit completely clear of GLB mesh
+    speedoPod.position.set(0, 1.112, 0.432);
     speedoPod.rotation.order = 'YXZ';
     speedoPod.rotation.y = Math.PI;
-    speedoPod.rotation.x = -0.54;
+    speedoPod.rotation.x = -0.44;
     klightCockpitGroup.add(speedoPod);
 
-    // Deep machined matte-black cylindrical instrument housing
+    // Deep machined matte-black cylindrical housing cleanly enveloping the factory GLB pod
     const speedoBody = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.062, 0.056, 0.046, 36)),
+      trackGeo(new THREE.CylinderGeometry(0.063, 0.058, 0.058, 36)),
       bezelMat,
     );
     speedoBody.rotation.x = Math.PI / 2;
-    speedoBody.position.z = -0.021;
+    speedoBody.position.z = -0.027;
     speedoBody.castShadow = true;
     speedoPod.add(speedoBody);
 
     // Thick outer metallic circular bezel ring (matches K-Light photo silhouette)
     const speedoOuterBezel = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.058, 0.0085, 16, 40)),
+      trackGeo(new THREE.TorusGeometry(0.057, 0.0078, 16, 40)),
       bezelMat,
     );
     speedoOuterBezel.position.z = 0.004;
@@ -821,7 +822,7 @@ export function buildMotorcycleRig(
 
     // Inner stepped black recess ring
     const speedoInnerRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.0515, 0.0032, 12, 36)),
+      trackGeo(new THREE.TorusGeometry(0.051, 0.003, 12, 36)),
       innerBevelMat,
     );
     speedoInnerRing.position.z = 0.0035;
@@ -829,7 +830,7 @@ export function buildMotorcycleRig(
 
     // Glowing electric-blue circular LCD display face
     const speedoDial = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.0525, 44)),
+      trackGeo(new THREE.CircleGeometry(0.052, 44)),
       lcdScreenMat,
     );
     speedoDial.position.z = 0.002;
@@ -837,19 +838,11 @@ export function buildMotorcycleRig(
 
     // Glossy protective curved glass cover catching real Mediterranean sun/sunset highlights
     const speedoGlass = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.0535, 36)),
+      trackGeo(new THREE.CircleGeometry(0.053, 36)),
       lcdGlassLensMat,
     );
     speedoGlass.position.z = 0.0065;
     speedoPod.add(speedoGlass);
-
-    // Dual handlebar riser clamp bolts visual detail right below pod (subtle authenticity)
-    const clampBracket = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.042, 0.028, 0.018)),
-      innerBevelMat,
-    );
-    clampBracket.position.set(0, -0.064, -0.014);
-    speedoPod.add(clampBracket);
 
     // 2. Real Reflective Mirrors on Left & Right K-Light Rétroviseurs
     // Measured exact rear mirror faces on klight.glb: x=±0.466, y=1.128, z=0.344
@@ -1047,12 +1040,12 @@ export function buildMotorcycleRig(
     ctx.clearRect(0, 0, 512, 512);
 
     // 1. Vivid Electric Cyan-Blue Backlight Gradient (faithful to Keeway K-Light photo)
-    const bgGrad = ctx.createRadialGradient(cx, cy - 18, 22, cx, cy, R);
-    bgGrad.addColorStop(0.0, '#72f4ff');
-    bgGrad.addColorStop(0.45, '#1cd0ff');
+    const bgGrad = ctx.createRadialGradient(cx, cy - 16, 20, cx, cy, R);
+    bgGrad.addColorStop(0.0, '#78f5ff');
+    bgGrad.addColorStop(0.45, '#1ed2ff');
     bgGrad.addColorStop(0.78, '#009cff');
-    bgGrad.addColorStop(0.95, '#0062d6');
-    bgGrad.addColorStop(1.0, '#002c6e');
+    bgGrad.addColorStop(0.95, '#005fd6');
+    bgGrad.addColorStop(1.0, '#002868');
     ctx.fillStyle = bgGrad;
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -1066,16 +1059,14 @@ export function buildMotorcycleRig(
     ctx.stroke();
 
     // 2. Curved Segmented RPM Bar-Graph Arc (1..12 x1000 r/min)
-    // Sweeps clockwise from 140° (7:40 o'clock) across top (270°) to 40° (4:20 o'clock) => 260° span
     const startDeg = 142;
     const spanDeg = 256;
     const totalBars = 24;
     const rpmNorm = Math.min(1, Math.max(0, state.rpm / spec.maxRpm));
     const litBars = Math.round(rpmNorm * totalBars);
     const outerArcR = 224;
-    const innerArcR = 192;
+    const innerArcR = 194;
 
-    // Outer & inner hairline arc guide borders
     ctx.strokeStyle = 'rgba(3, 30, 62, 0.55)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -1090,7 +1081,7 @@ export function buildMotorcycleRig(
       ctx.arc(cx, cy, outerArcR, a0, a1);
       ctx.arc(cx, cy, innerArcR, a1, a0, true);
       ctx.closePath();
-      ctx.fillStyle = isLit ? '#041f3f' : 'rgba(4, 34, 68, 0.14)';
+      ctx.fillStyle = isLit ? '#041f3f' : 'rgba(4, 34, 68, 0.13)';
       ctx.fill();
     }
 
@@ -1099,7 +1090,7 @@ export function buildMotorcycleRig(
     ctx.font = 'bold 21px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const labelR = 166;
+    const labelR = 168;
     for (let n = 1; n <= 12; n += 1) {
       const frac = n / 12;
       const rad = ((startDeg + frac * spanDeg) * Math.PI) / 180;
@@ -1111,76 +1102,69 @@ export function buildMotorcycleRig(
     // Micro RPM legend below "6"
     ctx.fillStyle = 'rgba(3, 30, 60, 0.78)';
     ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('x1000 r/min', cx, 128);
+    ctx.fillText('x1000 r/min', cx, 126);
 
     // 3. Upper-Center Trip / Odometer LCD Readout (e.g., 2695.2 km)
     const odoVal = (2695.0 + state.distanceTraveledKm).toFixed(1);
     ctx.fillStyle = '#042244';
-    ctx.font = 'bold 26px monospace';
+    ctx.font = 'bold 25px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(odoVal, cx - 8, 165);
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText(useMetricUnit ? 'km' : 'mi', cx + 64, 168);
+    ctx.fillText(odoVal, cx - 8, 160);
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(useMetricUnit ? 'km' : 'mi', cx + 62, 163);
 
-    // 4. Giant Crisp 7-Segment Digital Speed Readout (Center)
+    // 4. Giant Crisp 7-Segment Digital Speed Readout (Visually Centered in Dial)
     const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
     const speedStr = String(speedVal);
     const digitW = 54;
     const digitH = 104;
-    const digitGap = 14;
-    const digitThick = 11;
+    const digitGap = 15;
+    const digitThick = 11.5;
     const ghost = 'rgba(3, 32, 64, 0.08)';
-    const ink = '#031d38';
+    const ink = '#031c36';
 
-    // Always position like real 3-digit K-Light LCD right-aligned in center window
-    const startX = cx - (digitW * 3 + digitGap * 2) * 0.5 + 16;
-    const digitY = 196;
-    const padded = speedStr.padStart(3, ' ');
-    for (let d = 0; d < 3; d += 1) {
-      const ch = padded[d];
+    const numDigits = speedStr.length;
+    const totalW = numDigits * digitW + (numDigits - 1) * digitGap;
+    const startX = cx - totalW * 0.5 + 8;
+    const digitY = 192;
+    for (let d = 0; d < numDigits; d += 1) {
       const dx = startX + d * (digitW + digitGap);
-      if (ch === ' ') {
-        // Subtle unlit ghost 8 only on tens/hundreds if desired
-        drawSevenSegDigit(ctx, ' ', dx, digitY, digitW, digitH, digitThick, ink, ghost);
-      } else {
-        drawSevenSegDigit(ctx, ch, dx, digitY, digitW, digitH, digitThick, ink, ghost);
-      }
+      drawSevenSegDigit(ctx, speedStr[d], dx, digitY, digitW, digitH, digitThick, ink, ghost);
     }
 
-    // Speed unit label + Gear indicator + compact fuel segments below speed
+    // Speed unit label neatly beneath speed digits
     ctx.fillStyle = '#042244';
-    ctx.font = 'bold 17px sans-serif';
+    ctx.font = 'bold 16px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', cx + 68, 322);
+    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', cx, 322);
 
-    // Compact fuel bar on lower-left above crescent
-    const fuelSegs = 6;
+    // Compact fuel bar on lower-left and gear indicator on lower-right cleanly above crescent
+    const fuelSegs = 5;
     const litFuel = Math.max(1, Math.round((state.fuelPercent / 100) * fuelSegs));
     ctx.fillStyle = '#042244';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillText('F', 124, 320);
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('F', 124, 322);
     for (let f = 0; f < fuelSegs; f += 1) {
       ctx.fillStyle = f < litFuel ? '#042040' : 'rgba(4, 34, 68, 0.14)';
-      ctx.fillRect(138 + f * 12, 313, 9, 13);
+      ctx.fillRect(136 + f * 11, 316, 8, 11);
     }
 
-    // Gear readout pill
     const gearText = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : String(state.gear);
     ctx.fillStyle = '#042040';
-    ctx.font = 'bold 24px monospace';
-    ctx.fillText(gearText, cx - 2, 324);
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText(gearText, 362, 322);
 
-    // 5. Recessed Matte-Black Lower Crescent Housing (with trip pin + glowing blue indicator LED!)
+    // 5. Recessed Matte-Black Lower Crescent Housing (with trip button + glowing cyan-white LED!)
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, R - 4, 0, Math.PI * 2);
     ctx.clip();
 
-    ctx.fillStyle = '#080e1a';
+    ctx.fillStyle = '#070d18';
     ctx.beginPath();
     ctx.moveTo(96, 468);
-    ctx.lineTo(154, 386);
-    ctx.quadraticCurveTo(cx, 356, 358, 386);
+    ctx.lineTo(156, 388);
+    ctx.quadraticCurveTo(cx, 360, 356, 388);
     ctx.lineTo(416, 468);
     ctx.lineTo(416, 512);
     ctx.lineTo(96, 512);
@@ -1200,17 +1184,17 @@ export function buildMotorcycleRig(
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Bright glowing cyan-white status LED at bottom-left (~7:20 o'clock, exact match to user's photo!)
-    const ledX = 180;
+    // Bright glowing cyan-white status LED at bottom-left (~7:20 o'clock, exact match to user's photo)
+    const ledX = 182;
     const ledY = 408;
-    const ledHalo = ctx.createRadialGradient(ledX, ledY, 4, ledX, ledY, 44);
+    const ledHalo = ctx.createRadialGradient(ledX, ledY, 4, ledX, ledY, 42);
     ledHalo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
     ledHalo.addColorStop(0.28, 'rgba(155, 245, 255, 0.95)');
     ledHalo.addColorStop(0.58, 'rgba(0, 180, 255, 0.55)');
     ledHalo.addColorStop(1.0, 'rgba(0, 140, 255, 0.0)');
     ctx.fillStyle = ledHalo;
     ctx.beginPath();
-    ctx.arc(ledX, ledY, 44, 0, Math.PI * 2);
+    ctx.arc(ledX, ledY, 42, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
