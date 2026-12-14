@@ -1,0 +1,975 @@
+import * as THREE from 'three';
+import { clamp, fbm2D, lerp, smoothstep } from '../../utils/math';
+import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
+import type { GroundSample } from '../physics/MotorcycleController';
+import { computeCoastalLinkMiniParkings, type CoastalMiniParkingZone } from './CoastalLinkRoad';
+import type { RoadNetwork, RoadSplineData } from './RoadNetwork';
+
+export const SEA_LEVEL = 0.0;
+const WORLD_SIZE = 1800;
+const TERRAIN_SEGMENTS = 240;
+
+export interface OceanEnvironmentParams {
+  elapsedTime: number;
+  sunElevation: number;
+  sunDir: THREE.Vector3;
+  sunColor: THREE.Color;
+  skyZenith: THREE.Color;
+  skyHorizon: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+}
+
+export class TerrainSystem {
+  public readonly group = new THREE.Group();
+  public readonly roadMaterial: THREE.MeshStandardMaterial;
+  public readonly waterMaterial: THREE.ShaderMaterial;
+
+  private readonly roadNetwork: RoadNetwork;
+  private readonly coastalMiniParkings: CoastalMiniParkingZone[];
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly texturesOwned: THREE.Texture[] = [];
+  private readonly coastHeightTex: THREE.DataTexture;
+
+  constructor(roadNetwork: RoadNetwork, textures: ProceduralTexturePack) {
+    this.roadNetwork = roadNetwork;
+    this.coastalMiniParkings = computeCoastalLinkMiniParkings(roadNetwork);
+    this.group.name = 'MediterraneanTerrainSystem';
+
+    // 1. Photorealistic Road PBR material (real asphalt aggregate + dynamic wet rain reflections)
+    this.roadMaterial = new THREE.MeshStandardMaterial({
+      map: textures.asphaltMap,
+      roughnessMap: textures.asphaltRoughness,
+      bumpMap: textures.asphaltBump,
+      bumpScale: 0.055,
+      roughness: 0.84,
+      metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.materials.push(this.roadMaterial);
+
+    // 2. Bake coastal elevation DataTexture for GTA 6 shoreline depth & breaking surf foam
+    this.coastHeightTex = this.bakeCoastalHeightTexture();
+    this.texturesOwned.push(this.coastHeightTex);
+
+    // 3. GTA 6-Style Ocean Shader: 4-Component Gerstner Swells, Micro-Ripples, Fresnel Sky Reflection,
+    //    Subsurface Scattering Turquoise Wave Crests, Blazing Sun Glitter Path & Breaking Shoreline Foam
+    this.waterMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: true,
+      toneMapped: true,
+      uniforms: {
+        uTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(0.5, 0.35, -0.7).normalize() },
+        uSunColor: { value: new THREE.Color(0xffe7b8) },
+        uSkyZenith: { value: new THREE.Color(0x134da6) },
+        uSkyHorizon: { value: new THREE.Color(0xa6d2f0) },
+        uFogColor: { value: new THREE.Color(0xa6d2f0) },
+        uFogDensity: { value: 0.00095 },
+        uDayFactor: { value: 1.0 },
+        uCoastMap: { value: this.coastHeightTex },
+        uWorldSize: { value: WORLD_SIZE },
+      },
+      vertexShader: `
+        uniform float uTime;
+
+        varying vec3 vWorldPos;
+        varying vec3 vWaveNormal;
+        varying float vCrest;
+
+        // Analytical Gerstner wave helper
+        vec3 gerstnerWave(vec2 xz, vec2 dir, float steepness, float wavelength, float speed, inout vec3 tangent, inout vec3 binormal) {
+          float k = 6.2831853 / wavelength;
+          float c = sqrt(9.8 / k) * speed;
+          vec2 d = normalize(dir);
+          float f = k * (dot(d, xz) - c * uTime);
+          float a = steepness / k;
+
+          float cosF = cos(f);
+          float sinF = sin(f);
+
+          tangent += vec3(
+            -d.x * d.x * (steepness * sinF),
+            d.x * (steepness * cosF),
+            -d.x * d.y * (steepness * sinF)
+          );
+          binormal += vec3(
+            -d.x * d.y * (steepness * sinF),
+            d.y * (steepness * cosF),
+            -d.y * d.y * (steepness * sinF)
+          );
+
+          return vec3(
+            d.x * (a * cosF),
+            a * sinF,
+            d.y * (a * cosF)
+          );
+        }
+
+        void main() {
+          vec4 worldBase = modelMatrix * vec4(position, 1.0);
+          vec2 xz = worldBase.xz;
+
+          // Attenuate large geometric swell far on the horizon to prevent aliasing
+          float distFromOrigin = length(xz);
+          float distFade = 1.0 - smoothstep(720.0, 1950.0, distFromOrigin);
+
+          vec3 tangent = vec3(1.0, 0.0, 0.0);
+          vec3 binormal = vec3(0.0, 0.0, 1.0);
+          vec3 disp = vec3(0.0);
+
+          disp += gerstnerWave(xz, vec2(0.86, 0.51), 0.14 * distFade, 42.0, 0.85, tangent, binormal);
+          disp += gerstnerWave(xz, vec2(-0.42, 0.91), 0.11 * distFade, 25.0, 0.95, tangent, binormal);
+          disp += gerstnerWave(xz, vec2(0.28, -0.96), 0.08 * distFade, 15.5, 1.08, tangent, binormal);
+          disp += gerstnerWave(xz, vec2(-0.92, -0.39), 0.06 * distFade, 9.8, 1.15, tangent, binormal);
+
+          worldBase.xyz += disp;
+          vWorldPos = worldBase.xyz;
+          vWaveNormal = normalize(cross(binormal, tangent));
+          vCrest = clamp(disp.y * 1.15 + 0.35, 0.0, 1.0);
+
+          gl_Position = projectionMatrix * viewMatrix * worldBase;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyZenith;
+        uniform vec3 uSkyHorizon;
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+        uniform float uDayFactor;
+        uniform sampler2D uCoastMap;
+        uniform float uWorldSize;
+
+        varying vec3 vWorldPos;
+        varying vec3 vWaveNormal;
+        varying float vCrest;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float valueNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        // Fast multi-layer scrolling capillary wave height for crisp sunlight sparkle
+        float rippleHeight(vec2 p) {
+          float h = 0.0;
+          h += valueNoise(p * 0.24 + vec2(uTime * 0.42, uTime * 0.28)) * 0.50;
+          h += valueNoise(p * 0.58 - vec2(uTime * 0.55, -uTime * 0.38)) * 0.30;
+          h += valueNoise(p * 1.35 + vec2(-uTime * 0.72, uTime * 0.61)) * 0.20;
+          return h;
+        }
+
+        void main() {
+          vec3 toCam = cameraPosition - vWorldPos;
+          float dist = length(toCam);
+          vec3 V = toCam / max(dist, 0.001);
+          vec3 L = normalize(uSunDir);
+
+          // Sample baked coastal heightmap to determine water depth near shore & sea stack
+          vec2 coastUv = vWorldPos.xz / uWorldSize + 0.5;
+          float inBounds = step(0.0, coastUv.x) * step(coastUv.x, 1.0) * step(0.0, coastUv.y) * step(coastUv.y, 1.0);
+          float encodedH = texture2D(uCoastMap, clamp(coastUv, 0.0, 1.0)).r;
+          // Decoded terrain elevation: -8m..+24m mapped into 0..1
+          float terrainH = mix(-8.0, encodedH * 32.0 - 8.0, inBounds);
+          float waterDepth = max(0.0, -terrainH);
+
+          // Compute analytical normal perturbation from scrolling micro-ripples (faded softly at extreme distance)
+          float detailFade = 1.0 - smoothstep(140.0, 760.0, dist);
+          float eps = 0.22;
+          float hC = rippleHeight(vWorldPos.xz);
+          float hX = rippleHeight(vWorldPos.xz + vec2(eps, 0.0));
+          float hZ = rippleHeight(vWorldPos.xz + vec2(0.0, eps));
+          vec3 rippleN = normalize(vec3((hC - hX) * 1.35 * detailFade, 1.0, (hC - hZ) * 1.35 * detailFade));
+
+          // Combine large Gerstner wave normal with crisp capillary ripples
+          vec3 N = normalize(vec3(
+            vWaveNormal.x + rippleN.x * 0.62,
+            vWaveNormal.y,
+            vWaveNormal.z + rippleN.z * 0.62
+          ));
+
+          // Physical Schlick Fresnel (grazing angles reflect mirror-bright Mediterranean sky)
+          float NdotV = max(dot(N, V), 0.0);
+          float fresnel = 0.025 + 0.975 * pow(1.0 - NdotV, 4.6);
+
+          // Deep pelagic navy vs. crystal shallow GTA-6 Vice Beach turquoise water
+          vec3 deepCol = mix(vec3(0.012, 0.045, 0.095), vec3(0.018, 0.145, 0.255), uDayFactor);
+          vec3 shallowCol = mix(vec3(0.025, 0.12, 0.16), vec3(0.045, 0.44, 0.49), uDayFactor);
+          float shallowMask = 1.0 - smoothstep(0.0, 5.2, waterDepth);
+          vec3 waterBody = mix(deepCol, shallowCol, shallowMask);
+
+          // Subsurface Scattering (SSS): glowing emerald-turquoise light passing through sunlit wave crests
+          float sssView = pow(clamp(dot(V, -L + N * 0.48), 0.0, 1.0), 3.4);
+          float sssCrest = smoothstep(0.28, 0.92, vCrest) * (0.4 + 0.6 * sssView);
+          vec3 sssColor = vec3(0.04, 0.56, 0.58) * (0.28 + 0.72 * uDayFactor);
+          waterBody += sssColor * sssCrest * (0.45 + 0.35 * shallowMask);
+
+          // Sky reflection color matching live AtmosphereSystem sky gradient
+          vec3 R = reflect(-V, N);
+          float reflH = clamp(R.y, 0.0, 1.0);
+          vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(reflH, 0.65));
+          // Subtle cloud/sun warmth in water reflections
+          float reflSun = max(dot(R, L), 0.0);
+          skyRefl += uSunColor * pow(reflSun, 8.0) * 0.35 * uDayFactor;
+
+          vec3 color = mix(waterBody, skyRefl, clamp(fresnel * 0.92, 0.0, 0.95));
+
+          // Blazing GTA 5/6 Sun Glitter Specular Path across rolling waves & micro-ripples
+          vec3 H = normalize(L + V);
+          float NdotH = max(dot(N, H), 0.0);
+          float sunVis = smoothstep(-0.04, 0.12, L.y);
+          float specBroad = pow(NdotH, 48.0) * 0.42;
+          float specSharp = pow(NdotH, 460.0) * 4.4;
+          float specSparkle = pow(NdotH, 1200.0) * 8.5 * detailFade;
+          color += uSunColor * (specBroad + specSharp + specSparkle) * sunVis;
+
+          // Animated Breaking Shoreline Surf Foam + Open-Ocean Wind Whitecaps
+          float foamNoise = valueNoise(vWorldPos.xz * 0.45 + vec2(uTime * 0.3, -uTime * 0.25)) * 0.65
+                          + valueNoise(vWorldPos.xz * 1.15 - vec2(uTime * 0.45, uTime * 0.35)) * 0.35;
+          float waveLap = sin(waterDepth * 6.8 - uTime * 2.8 + foamNoise * 5.2);
+          float shoreFoam = (1.0 - smoothstep(0.05, 1.85, waterDepth)) * smoothstep(0.12, 0.68, waveLap * 0.5 + 0.5 + (1.0 - waterDepth * 0.5) * 0.4);
+          float edgeFoam = (1.0 - smoothstep(0.0, 0.42, waterDepth)) * (0.65 + 0.35 * foamNoise);
+          float whitecap = smoothstep(0.76, 0.96, vCrest * 0.85 + foamNoise * 0.35) * 0.32 * detailFade;
+          float totalFoam = clamp(max(shoreFoam * 0.88, edgeFoam) + whitecap, 0.0, 1.0);
+
+          vec3 foamCol = mix(vec3(0.42, 0.52, 0.64), vec3(0.95, 0.97, 0.99), uDayFactor);
+          foamCol = mix(foamCol, uSunColor * 1.05, 0.22 * sunVis);
+          color = mix(color, foamCol, totalFoam * 0.86);
+
+          // Seamless Horizon Exponential Fog matching scene.fog
+          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+          color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+          // Soft shallow shore alpha feather so water meets beach sand naturally
+          float shoreAlpha = mix(0.76, 0.97, smoothstep(0.0, 1.4, waterDepth));
+          float alpha = clamp(max(shoreAlpha, totalFoam * 0.95), 0.72, 0.99);
+
+          gl_FragColor = vec4(color, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    this.materials.push(this.waterMaterial);
+
+    this.buildTerrainMesh(textures);
+    this.buildRoadRibbons();
+    this.buildOceanMesh();
+  }
+
+  /**
+   * Bakes coastal elevation into a 128x128 DataTexture (including offshore sea stack)
+   * so the GTA 6 ocean shader renders accurate shallow turquoise coves and breaking white surf!
+   */
+  private bakeCoastalHeightTexture(): THREE.DataTexture {
+    const size = 128;
+    const data = new Uint8Array(size * size * 4);
+    for (let j = 0; j < size; j++) {
+      const v = j / (size - 1);
+      const z = (v - 0.5) * WORLD_SIZE;
+      for (let i = 0; i < size; i++) {
+        const u = i / (size - 1);
+        const x = (u - 0.5) * WORLD_SIZE;
+        let h = this.getHeight(x, z);
+
+        // Include Cap Ivi offshore sea stack & coastal arch footprint so foam breaks around them
+        const dStack = Math.hypot(x - 716, z - 10);
+        if (dStack < 34) {
+          h = Math.max(h, (1 - dStack / 34) * 18 - 2);
+        }
+        const dArchPillar = Math.hypot(x - 760, z - 4);
+        if (dArchPillar < 16) {
+          h = Math.max(h, (1 - dArchPillar / 16) * 12 - 2);
+        }
+
+        // Encode -8m..+24m into 0..255
+        const normH = clamp((h + 8) / 32, 0, 1);
+        const byte = Math.round(normH * 255);
+        const idx = (j * size + i) * 4;
+        data[idx] = byte;
+        data[idx + 1] = byte;
+        data[idx + 2] = byte;
+        data[idx + 3] = 255;
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /**
+   * Computes raw natural Mostaganem Mediterranean elevation before road carving.
+   * Clean gentle rolling coastal hills — all excess jagged alpine mountains removed!
+   */
+  public getNaturalHeight(x: number, z: number): number {
+    // Broad landmass mask shifted cleanly east to embrace Corniche Salamandre -> 555m Coastal Road -> Plage Sablettes
+    const radial = Math.hypot((x - 140) * 0.84, (z + 15) * 1.05);
+    const islandFalloff = 1 - smoothstep(475, 625, radial);
+
+    // Cap Ivi Headland Peninsula jutting into the sea past Rond-Point Nord Sablettes
+    const capIviPeninsula = Math.exp(
+      -((x - 682) * (x - 682) / 6400 + (z + 18) * (z + 18) / 6800),
+    );
+
+    // Curved southern cliff drop hugging Corniche Salamandre & extended ~555m Route Côtière Salamandre–Sablettes
+    let coastZ = 281;
+    if (x > 100) {
+      if (x < 180) coastZ = lerp(281, 304, smoothstep(100, 180, x));
+      else if (x < 258) coastZ = lerp(304, 270, smoothstep(180, 258, x));
+      else if (x < 340) coastZ = lerp(270, 298, smoothstep(258, 340, x));
+      else if (x < 424) coastZ = lerp(298, 262, smoothstep(340, 424, x));
+      else if (x < 504) coastZ = lerp(262, 282, smoothstep(424, 504, x));
+      else coastZ = lerp(282, 210, smoothstep(504, 615, x));
+    }
+    const southSeaMask = smoothstep(coastZ, coastZ + 22, z) * (1 - capIviPeninsula * 0.94);
+
+    // Northern cove inlet directly underneath Viaduc de Mostaganem (x ~ 528, z ~ -188)
+    const coveInlet = Math.exp(
+      -((x - 528) * (x - 528) / 5600 + (z + 188) * (z + 188) / 5600),
+    );
+
+    // Gentle natural Mostaganem rolling hills & coastal plains (excess mountains deleted!)
+    const hills =
+      10.2 +
+      fbm2D(x * 0.0032, z * 0.0032, 3) * 5.2 +
+      fbm2D(x * 0.0085 + 7.1, z * 0.0085 - 4.3, 2) * 1.8;
+
+    let h = hills * islandFalloff;
+
+    // Carve coastal cliffs & cove below sea level
+    h = lerp(h, -5.5, clamp(southSeaMask, 0, 1));
+    h = lerp(h, -5.8, clamp(coveInlet * 1.15, 0, 1));
+
+    // Sea floor outside landmass
+    if (islandFalloff < 0.05) {
+      h = Math.min(h, -5.0);
+    }
+
+    return h;
+  }
+
+  /**
+   * Final terrain elevation blended smoothly to road splines (except bridges and tunnels).
+   */
+  public getHeight(x: number, z: number): number {
+    const raw = this.getNaturalHeight(x, z);
+    const road = this.roadNetwork.queryRoad(x, z);
+
+    let h = raw;
+
+    if (road.distance <= 34) {
+      if (road.isBridge) {
+        h = Math.min(raw, -3.5);
+      } else if (road.isTunnel && road.distance > road.halfWidth + 2.5) {
+        h = raw;
+      } else if (road.isTunnel) {
+        h = road.roadY - 0.08;
+      } else {
+        const flatRadius = road.halfWidth + 2.4;
+        const blendOuter = road.halfWidth + 19.5;
+        if (road.distance <= flatRadius) {
+          h = road.roadY - 0.08;
+        } else {
+          const blend = smoothstep(flatRadius, blendOuter, road.distance);
+          h = lerp(road.roadY - 0.08, raw, blend);
+        }
+      }
+    }
+
+    // Flat Salamandre seafront urban terrace on the inland side of the Corniche (x: -158..+106, z: 212..276)
+    if (x > -158 && x < 108 && z > 212 && z < 276) {
+      const fx = smoothstep(-158, -138, x) * (1 - smoothstep(92, 108, x));
+      const fz = smoothstep(212, 228, z) * (1 - smoothstep(262, 276, z));
+      const plazaBlend = fx * fz;
+      if (plazaBlend > 0.001) {
+        h = lerp(h, 4.35, plazaBlend);
+      }
+    }
+
+    // Flat grading under all 3 oceanfront Mini-Parking Bays & their smooth flares along Route Côtière
+    for (let pIdx = 0; pIdx < this.coastalMiniParkings.length; pIdx++) {
+      const pk = this.coastalMiniParkings[pIdx];
+      const dx = x - pk.centerX;
+      const dz = z - pk.centerZ;
+      const along = dx * pk.tx + dz * pk.tz;
+      const seaOff = dx * pk.rx + dz * pk.rz;
+      const halfL = pk.bayLength * 0.5 + pk.taperLength;
+      const halfD = pk.bayDepth * 0.5;
+      if (Math.abs(along) < halfL + 10 && seaOff > -(halfD + 7) && seaOff < halfD + 12) {
+        const ml = 1 - smoothstep(halfL + 1.5, halfL + 10, Math.abs(along));
+        const md =
+          smoothstep(-(halfD + 7), -(halfD - 1), seaOff) *
+          (1 - smoothstep(halfD + 4.4, halfD + 12, seaOff));
+        const pkBlend = ml * md;
+        if (pkBlend > 0.001) {
+          h = lerp(h, pk.centerY - 0.06, pkBlend);
+        }
+      }
+    }
+
+    // Rond-Point #1 (South Sablettes) circular plaza flat grading at (604, 192)
+    const dRondPointSouth = Math.hypot(x - 604, z - 192);
+    if (dRondPointSouth < 36) {
+      const rpBlend = 1 - smoothstep(22, 36, dRondPointSouth);
+      h = lerp(h, 4.46, rpBlend);
+    }
+
+    // Rond-Point #2 (North Sablettes / Fin de Sablettes) circular plaza flat grading at (604, -92)
+    const dRondPointNorth = Math.hypot(x - 604, z + 92);
+    if (dRondPointNorth < 36) {
+      const rpBlend = 1 - smoothstep(22, 36, dRondPointNorth);
+      h = lerp(h, 4.46, rpBlend);
+    }
+
+    // Plage Sablettes (شاطئ الصابلات): Wide golden sandy beach shelf spanning between BOTH roundabouts (z: 176 -> -76)
+    {
+      const along = 176 - z; // 0..252m running south-to-north along Sablettes beachfront
+      if (along > -16 && along < 268) {
+        const arcFrac = clamp(along / 252, 0, 1);
+        const bayCenterX = 622 + Math.sin(arcFrac * Math.PI) * 12.5;
+        const seaOff = x - bayCenterX; // <0 inland café terrace, 0..20 road+promenade, 20..68 wide golden beach, >68 sea
+        if (seaOff > -38 && seaOff < 118) {
+          const alongMask = smoothstep(-16, 8, along) * (1 - smoothstep(242, 268, along));
+          let targetH = h;
+          let strength = 0;
+
+          if (seaOff < 7) {
+            targetH = 4.44;
+            strength = smoothstep(-38, -24, seaOff);
+          } else if (seaOff < 20) {
+            const t = smoothstep(7, 20, seaOff);
+            targetH = lerp(4.4, 2.35, t);
+            strength = 1;
+          } else if (seaOff < 68) {
+            // Wide 48m sun-drenched golden sand beach sloping smoothly into surf!
+            const t = (seaOff - 20) / 48;
+            targetH = lerp(2.35, -0.45, t);
+            strength = 1;
+          } else {
+            const t = smoothstep(68, 102, seaOff);
+            targetH = lerp(-0.45, -5.6, t);
+            strength = 1 - smoothstep(100, 118, seaOff);
+          }
+
+          const capKeep = Math.exp(-((x - 682) * (x - 682) / 4800 + (z + 18) * (z + 18) / 4800));
+          const mask = clamp(alongMask * strength * (1 - capKeep), 0, 1);
+          if (mask > 0.001) {
+            h = lerp(h, targetH, mask);
+          }
+        }
+      }
+    }
+
+    // Flat service-plaza grading under both NAFTAL highway gas stations
+    const dCoastStation = Math.hypot(x - 132, z - 224);
+    if (dCoastStation < 34) {
+      const sBlend = smoothstep(23, 34, dCoastStation);
+      h = lerp(4.85, h, sBlend);
+    }
+
+    const dValleyStation = Math.hypot(x + 242, z + 31);
+    if (dValleyStation < 34) {
+      const sBlend = smoothstep(23, 34, dValleyStation);
+      h = lerp(11.15, h, sBlend);
+    }
+
+    return h;
+  }
+
+  /**
+   * Ground query used by motorcycle physics & camera collision avoidance.
+   */
+  public sampleGround(x: number, z: number): GroundSample {
+    const road = this.roadNetwork.queryRoad(x, z);
+    if (road.isBridge && road.distance <= road.halfWidth + 1.4) {
+      return {
+        height: road.roadY,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+        isWater: false,
+      };
+    }
+
+    if (road.isTunnel && road.distance <= road.halfWidth + 2.2) {
+      return {
+        height: road.roadY,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+        isWater: false,
+      };
+    }
+
+    // Solid elevated concrete deck physics on Corniche Salamandre promenade (seaward side of road)
+    if (
+      road.roadId === 'grand_loop' &&
+      x >= -144 &&
+      x <= 103 &&
+      z > road.closestZ + road.halfWidth - 0.25 &&
+      road.distance <= road.halfWidth + 13.8
+    ) {
+      return {
+        height: road.roadY + 0.22,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+        isWater: false,
+      };
+    }
+
+    // Solid asphalt pullover physics on all 3 Route Côtière oceanfront Mini-Parking Bays!
+    for (let pIdx = 0; pIdx < this.coastalMiniParkings.length; pIdx++) {
+      const pk = this.coastalMiniParkings[pIdx];
+      const dx = x - pk.centerX;
+      const dz = z - pk.centerZ;
+      const along = dx * pk.tx + dz * pk.tz;
+      const seaOff = dx * pk.rx + dz * pk.rz;
+      if (
+        Math.abs(along) <= pk.bayLength * 0.5 + pk.taperLength &&
+        seaOff >= -(pk.bayDepth * 0.5 + 0.6) &&
+        seaOff <= pk.bayDepth * 0.5 + 4.4
+      ) {
+        const isSeaWalk = seaOff > pk.bayDepth * 0.5;
+        return {
+          height: isSeaWalk ? pk.centerY + 0.22 : pk.centerY + 0.09,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          isWater: false,
+        };
+      }
+    }
+
+    // Solid grey stone sidewalk physics along seaward side of extended Route Côtière Salamandre–Sablettes
+    if (road.roadId === 'grand_loop' && x >= 98 && x <= 596 && z >= 190) {
+      let tx = road.dirX;
+      let tz = road.dirZ;
+      if (tx < 0) {
+        tx = -tx;
+        tz = -tz;
+      }
+      const seaSide = (x - road.closestX) * -tz + (z - road.closestZ) * tx;
+      if (seaSide > road.halfWidth - 0.25 && seaSide <= road.halfWidth + 4.6) {
+        return {
+          height: road.roadY + 0.22,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          isWater: false,
+        };
+      }
+    }
+
+    // Solid asphalt surface across BOTH Rond-Point de Sablettes circular plazas (South & North!)
+    if (Math.hypot(x - 604, z - 192) <= 20.2 || Math.hypot(x - 604, z + 92) <= 20.2) {
+      return {
+        height: 4.58,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+        isWater: false,
+      };
+    }
+
+    // Solid elevated mosaic deck physics on Promenade de Sablettes (eastern beachfront between both roundabouts)
+    if (road.roadId === 'grand_loop' && x >= 604 && z >= -84 && z <= 184) {
+      const seaSide = x - road.closestX;
+      if (seaSide > road.halfWidth - 0.25 && road.distance <= road.halfWidth + 12.6) {
+        return {
+          height: road.roadY + 0.2,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          isWater: false,
+        };
+      }
+    }
+
+    const h = this.getHeight(x, z);
+    const eps = 1.2;
+    const hx = this.getHeight(x + eps, z) - this.getHeight(x - eps, z);
+    const hz = this.getHeight(x, z + eps) - this.getHeight(x, z - eps);
+    const invLen = 1 / Math.hypot(-hx, 2 * eps, -hz);
+
+    return {
+      height: road.isOnRoad ? Math.max(h, road.roadY) : h,
+      normalX: -hx * invLen,
+      normalY: (2 * eps) * invLen,
+      normalZ: -hz * invLen,
+      isWater: h < SEA_LEVEL + 0.12 && !road.isOnRoad,
+    };
+  }
+
+  private buildTerrainMesh(textures: ProceduralTexturePack): void {
+    const geo = new THREE.PlaneGeometry(
+      WORLD_SIZE,
+      WORLD_SIZE,
+      TERRAIN_SEGMENTS,
+      TERRAIN_SEGMENTS,
+    );
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const count = pos.count;
+    const colors = new Float32Array(count * 3);
+
+    // Pass 1: Displace vertices using road-blended Mediterranean heightfield
+    for (let i = 0; i < count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      // Keep tunnel mountain massif visually intact over the tunnel barrel
+      const road = this.roadNetwork.queryRoad(vx, vz);
+      let vy: number;
+      if (road.isTunnel) {
+        vy = Math.max(this.getNaturalHeight(vx, vz), road.roadY + 12.5);
+      } else {
+        vy = this.getHeight(vx, vz);
+      }
+      pos.setY(i, vy);
+    }
+
+    geo.computeVertexNormals();
+    const norm = geo.attributes.normal as THREE.BufferAttribute;
+
+    // Encode subtle macro biome variation + roadside gravel shoulder tint in vertex colors
+    // (blended smoothly over our photorealistic tri-planar rock, grass & coastal sand PBR textures!)
+    const cNeutral = new THREE.Color(0xffffff);
+    const cWarmHill = new THREE.Color(0xf4ead8);
+    const cLushShade = new THREE.Color(0xd2dfc6);
+    const cAlpineTint = new THREE.Color(0xdad4cc);
+    const cShoulder = new THREE.Color(0xcabca4);
+    const cMeadowGreen = new THREE.Color(0x9ed97a);
+    const cTemp = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const ny = norm.getY(i);
+      const slope = 1 - ny;
+
+      const nVar = 0.5 + 0.5 * fbm2D(vx * 0.016, vz * 0.016, 2);
+
+      if (vy < 2.6) {
+        cTemp.copy(cNeutral);
+      } else if (vy < 32) {
+        cTemp.copy(cWarmHill).lerp(cLushShade, nVar * 0.85);
+      } else {
+        cTemp.copy(cLushShade).lerp(cAlpineTint, smoothstep(32, 62, vy));
+      }
+
+      // Subtle stratified darkening on steep sandstone cliffs
+      const cliffFactor = smoothstep(0.18, 0.45, slope);
+      if (cliffFactor > 0) {
+        const strata = 0.9 + 0.14 * Math.sin(vy * 0.82);
+        cTemp.lerp(cNeutral, cliffFactor * 0.55);
+        cTemp.multiplyScalar(strata);
+      }
+
+      // Vibrant green grass meadow tint ("petite forêt de gazon") inland beside extended Route Côtière Salamandre–Sablettes
+      if (vx > 106 && vx < 590 && vz > 145 && vz < 268 && vy > 3.2) {
+        const mMask =
+          smoothstep(106, 132, vx) *
+          (1 - smoothstep(562, 590, vx)) *
+          smoothstep(145, 178, vz) *
+          (1 - smoothstep(252, 272, vz));
+        if (mMask > 0.01) {
+          cTemp.lerp(cMeadowGreen, mMask * 0.72);
+        }
+      }
+
+      // Dusty Mediterranean roadside shoulder gravel tint
+      const road = this.roadNetwork.queryRoad(vx, vz);
+      if (!road.isBridge && !road.isTunnel && road.distance < road.halfWidth + 5.2) {
+        const shBlend = 1 - smoothstep(road.halfWidth, road.halfWidth + 5.2, road.distance);
+        cTemp.lerp(cShoulder, shBlend * 0.65);
+      }
+
+      colors[i * 3] = cTemp.r;
+      colors[i * 3 + 1] = cTemp.g;
+      colors[i * 3 + 2] = cTemp.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Photorealistic Multi-Texture Tri-Planar Terrain Material (Mountain Cliff Rock + Olive Grass + Coastal Sand)
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.91,
+      metalness: 0.02,
+      bumpMap: textures.terrainDetailBump,
+      bumpScale: 0.24,
+    });
+
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRockMap = { value: textures.mountainRockMap };
+      shader.uniforms.uGrassMap = { value: textures.grassMap };
+      shader.uniforms.uSandMap = { value: textures.sandMap };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNorm;`,
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uRockMap;
+           uniform sampler2D uGrassMap;
+           uniform sampler2D uSandMap;
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNorm;
+
+           vec3 sampleTriplanar(sampler2D tex, vec3 pos, vec3 norm, float scale) {
+             vec3 w = pow(abs(norm), vec3(4.0));
+             w /= max(w.x + w.y + w.z, 0.0001);
+             vec3 cx = texture2D(tex, pos.zy * scale).rgb;
+             vec3 cy = texture2D(tex, pos.xz * scale).rgb;
+             vec3 cz = texture2D(tex, pos.xy * scale).rgb;
+             return cx * w.x + cy * w.y + cz * w.z;
+           }`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `
+           vec3 wp = vTerrainWorldPos;
+           vec3 wn = normalize(vTerrainWorldNorm);
+           float slope = 1.0 - clamp(wn.y, 0.0, 1.0);
+
+           // Multi-scale grass & sand sampling to eliminate tiling across broad vistas
+           vec2 gUv1 = wp.xz * 0.052;
+           vec2 gUv2 = vec2(wp.x * 0.015 - wp.z * 0.009, wp.x * 0.009 + wp.z * 0.015);
+           vec3 grassTex = mix(
+             texture2D(uGrassMap, gUv1).rgb,
+             texture2D(uGrassMap, gUv2).rgb,
+             0.42
+           );
+
+           vec3 sandTex = mix(
+             texture2D(uSandMap, wp.xz * 0.075).rgb,
+             texture2D(uSandMap, wp.xz * 0.024 + vec2(0.37, 0.19)).rgb,
+             0.35
+           );
+
+           // Razor-sharp tri-planar stratified mountain cliff rock (zero UV stretching on vertical faces!)
+           vec3 rockNear = sampleTriplanar(uRockMap, wp, wn, 0.042);
+           vec3 rockFar = sampleTriplanar(uRockMap, wp, wn, 0.014);
+           vec3 rockTex = mix(rockNear, rockFar, 0.36);
+
+           // Elevation & slope biome masks
+           float sandMask = 1.0 - smoothstep(1.4, 3.6, wp.y);
+           float highRockMask = smoothstep(30.0, 56.0, wp.y) * 0.85;
+           float cliffMask = smoothstep(0.14, 0.36, slope);
+           float rockMask = clamp(max(cliffMask, highRockMask), 0.0, 1.0);
+
+           // Wet darker shoreline sand right at the surf edge (y < 1.15m)
+           float wetBeach = (1.0 - smoothstep(0.15, 1.25, wp.y)) * sandMask;
+           sandTex *= mix(1.0, 0.62, wetBeach);
+
+           vec3 biomeCol = mix(grassTex, sandTex, sandMask);
+           biomeCol = mix(biomeCol, rockTex, rockMask);
+
+           // Apply subtle macro vertex tint so lighting & roadside shoulders blend naturally
+           #ifdef USE_COLOR
+             diffuseColor.rgb *= biomeCol * vColor.rgb;
+           #else
+             diffuseColor.rgb *= biomeCol;
+           #endif
+          `,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           // Wet shoreline sand reflects sunlit ocean sky naturally
+           float wetShoreR = 1.0 - smoothstep(0.1, 1.15, vTerrainWorldPos.y);
+           roughnessFactor = mix(roughnessFactor, 0.24, wetShoreR * 0.85);
+          `,
+        );
+    };
+
+    const terrainMesh = new THREE.Mesh(geo, terrainMat);
+    terrainMesh.receiveShadow = true;
+    terrainMesh.castShadow = false;
+    this.group.add(terrainMesh);
+
+    this.geometries.push(geo);
+    this.materials.push(terrainMat);
+  }
+
+  private buildRoadRibbons(): void {
+    for (const spline of this.roadNetwork.splines) {
+      this.createSplineRibbon(spline);
+    }
+  }
+
+  private createSplineRibbon(spline: RoadSplineData): void {
+    const pts = spline.points;
+    const n = pts.length;
+    const segCount = spline.closed ? n : n - 1;
+    // 4-vertex watertight cross-section per slice:
+    // 0: left downward skirt, 1: left road edge, 2: right road edge, 3: right downward skirt
+    // Eliminates ALL floating road gaps over curves, climbs & hillsides!
+    const vertCount = (segCount + 1) * 4;
+
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+
+    let accDist = 0;
+
+    for (let i = 0; i <= segCount; i++) {
+      const idx = i % n;
+      const prevIdx = (idx - 1 + n) % n;
+      const nextIdx = (idx + 1) % n;
+
+      const p = pts[idx];
+      const pPrev = spline.closed || idx > 0 ? pts[prevIdx] : p;
+      const pNext = spline.closed || idx < n - 1 ? pts[nextIdx] : p;
+
+      if (i > 0) {
+        const prevP = pts[(i - 1) % n];
+        accDist += Math.hypot(p.x - prevP.x, p.z - prevP.z);
+      }
+
+      let tx = pNext.x - pPrev.x;
+      let tz = pNext.z - pPrev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+
+      // Right-hand perpendicular vector
+      const rx = -tz;
+      const rz = tx;
+      const halfW = spline.widths[idx] * 0.5;
+      const skirtW = halfW + 1.15;
+      const roadLift = 0.08;
+      const skirtDrop = -0.68;
+
+      const vIdx = i * 4;
+      const vCoord = accDist / 13.5;
+
+      // 0: Left skirt buried cleanly into shoulder terrain
+      positions[vIdx * 3] = p.x - rx * skirtW;
+      positions[vIdx * 3 + 1] = p.y + skirtDrop;
+      positions[vIdx * 3 + 2] = p.z - rz * skirtW;
+      uvs[vIdx * 2] = 0.01;
+      uvs[vIdx * 2 + 1] = vCoord;
+
+      // 1: Left carriageway edge
+      positions[(vIdx + 1) * 3] = p.x - rx * halfW;
+      positions[(vIdx + 1) * 3 + 1] = p.y + roadLift;
+      positions[(vIdx + 1) * 3 + 2] = p.z - rz * halfW;
+      uvs[(vIdx + 1) * 2] = 0.0;
+      uvs[(vIdx + 1) * 2 + 1] = vCoord;
+
+      // 2: Right carriageway edge
+      positions[(vIdx + 2) * 3] = p.x + rx * halfW;
+      positions[(vIdx + 2) * 3 + 1] = p.y + roadLift;
+      positions[(vIdx + 2) * 3 + 2] = p.z + rz * halfW;
+      uvs[(vIdx + 2) * 2] = 1.0;
+      uvs[(vIdx + 2) * 2 + 1] = vCoord;
+
+      // 3: Right skirt buried cleanly into shoulder/sidewalk
+      positions[(vIdx + 3) * 3] = p.x + rx * skirtW;
+      positions[(vIdx + 3) * 3 + 1] = p.y + skirtDrop;
+      positions[(vIdx + 3) * 3 + 2] = p.z + rz * skirtW;
+      uvs[(vIdx + 3) * 2] = 0.99;
+      uvs[(vIdx + 3) * 2 + 1] = vCoord;
+
+      if (i < segCount) {
+        const a0 = vIdx;
+        const a1 = vIdx + 1;
+        const a2 = vIdx + 2;
+        const a3 = vIdx + 3;
+        const b0 = vIdx + 4;
+        const b1 = vIdx + 5;
+        const b2 = vIdx + 6;
+        const b3 = vIdx + 7;
+        indices.push(
+          a0, a1, b0, a1, b1, b0,
+          a1, a2, b1, a2, b2, b1,
+          a2, a3, b2, a3, b3, b2,
+        );
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.roadMaterial);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    this.group.add(mesh);
+    this.geometries.push(geo);
+  }
+
+  private buildOceanMesh(): void {
+    const seaGeo = new THREE.PlaneGeometry(4800, 4800, 160, 160);
+    seaGeo.rotateX(-Math.PI / 2);
+    const seaMesh = new THREE.Mesh(seaGeo, this.waterMaterial);
+    seaMesh.position.y = SEA_LEVEL;
+    this.group.add(seaMesh);
+    this.geometries.push(seaGeo);
+  }
+
+  public setRoadWetness(wetness: number): void {
+    // 0 = sun-baked dry asphalt, 1 = glistening rain-soaked asphalt reflecting sky & headlights
+    this.roadMaterial.roughness = lerp(0.84, 0.15, wetness);
+    this.roadMaterial.metalness = lerp(0.06, 0.26, wetness);
+    this.roadMaterial.envMapIntensity = lerp(0.85, 2.35, wetness);
+    this.roadMaterial.color.setHex(wetness > 0.5 ? 0x96a1b0 : 0xffffff);
+  }
+
+  public update(env: OceanEnvironmentParams): void {
+    const u = this.waterMaterial.uniforms;
+    u.uTime.value = env.elapsedTime;
+    u.uSunDir.value.copy(env.sunDir);
+    u.uSunColor.value.copy(env.sunColor);
+    u.uSkyZenith.value.copy(env.skyZenith);
+    u.uSkyHorizon.value.copy(env.skyHorizon);
+    u.uFogColor.value.copy(env.fogColor);
+    u.uFogDensity.value = env.fogDensity;
+    u.uDayFactor.value = smoothstep(-0.08, 0.32, env.sunElevation);
+  }
+
+  public dispose(): void {
+    this.geometries.forEach((g) => g.dispose());
+    this.materials.forEach((m) => m.dispose());
+    this.texturesOwned.forEach((t) => t.dispose());
+  }
+}

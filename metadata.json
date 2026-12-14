@@ -1,0 +1,6 @@
+{
+  "name": "MotoHorizon",
+  "description": "Photorealistic Mediterranean open-world 3D motorcycle free-roam cruising game for PC and mobile browsers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

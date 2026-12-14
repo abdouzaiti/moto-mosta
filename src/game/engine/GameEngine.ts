@@ -1,0 +1,587 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GRAPHICS_PRESETS } from '../../config/graphicsPresets';
+import { getMotorcycleById } from '../../config/motorcycles';
+import type {
+  BikeCustomization,
+  CameraMode,
+  ControlInput,
+  GameMode,
+  GameSettings,
+  TelemetryData,
+  WorldPOI,
+} from '../../config/types';
+import { createProceduralTextures, type ProceduralTexturePack } from '../../utils/proceduralTextures';
+import { AudioEngine } from '../audio/AudioEngine';
+import { CameraController } from '../camera/CameraController';
+import { AtmosphereSystem } from '../environment/AtmosphereSystem';
+import { WeatherSystem } from '../environment/WeatherSystem';
+import { buildMotorcycleRig, type BuiltMotorcycleRig } from '../motorcycle/MotorcycleBuilder';
+import { buildRiderRig, type BuiltRiderRig } from '../motorcycle/RiderBuilder';
+import { MotorcycleController } from '../physics/MotorcycleController';
+import { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
+import { RoadNetwork } from '../world/RoadNetwork';
+import { TerrainSystem } from '../world/TerrainSystem';
+import { WorldObjects } from '../world/WorldObjects';
+import { InputManager } from './InputManager';
+
+export interface EngineCallbacks {
+  onTelemetry: (telemetry: TelemetryData) => void;
+  onModeChange: (mode: GameMode) => void;
+  onNotification: (message: string) => void;
+  onWebGLContextLost?: () => void;
+}
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class GameEngine {
+  public readonly roadNetwork: RoadNetwork;
+  public readonly inputManager: InputManager;
+  public readonly cameraController: CameraController;
+  public readonly audioEngine: AudioEngine;
+
+  private readonly container: HTMLElement;
+  private readonly isSoftwareGl: boolean;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly textures: ProceduralTexturePack;
+  private readonly terrain: TerrainSystem;
+  private readonly worldObjects: WorldObjects;
+  private readonly atmosphere: AtmosphereSystem;
+  private readonly weatherSystem: WeatherSystem;
+  private readonly rapier: RapierPhysicsWorld;
+  private readonly controller: MotorcycleController;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
+
+  private bikeRig: BuiltMotorcycleRig;
+  private riderRig: BuiltRiderRig;
+  private settings: GameSettings;
+  private customization: BikeCustomization;
+  private callbacks: EngineCallbacks;
+
+  private gameMode: GameMode = 'title';
+  private frameId = 0;
+  private disposed = false;
+  private lastTimestamp = 0;
+  private elapsedTime = 0;
+  private telemetryTimer = 0;
+  private fpsSamples = 0;
+  private fpsAccum = 0;
+  private currentFps = 60;
+  private currentZoneMemo = '';
+
+  constructor(
+    container: HTMLElement,
+    initialSettings: GameSettings,
+    initialCustomization: BikeCustomization,
+    initialOdometerKm: number,
+    callbacks: EngineCallbacks,
+  ) {
+    this.container = container;
+    this.settings = { ...initialSettings, audio: { ...initialSettings.audio } };
+    this.customization = { ...initialCustomization };
+    this.callbacks = callbacks;
+
+    this.isSoftwareGl = detectSoftwareWebGL();
+    const preset = GRAPHICS_PRESETS[this.settings.graphicsPreset];
+
+    // 1. Three.js Modern PBR Renderer + Software-WebGL Guard
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && preset.antialias,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, preset.maxPixelRatio),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+
+    // 2. Scene + Mandatory Studio Environment Map (PMREM RoomEnvironment)
+    this.scene = new THREE.Scene();
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.envRenderTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    pmremGenerator.dispose();
+
+    // 3. Camera
+    const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.12, 2200);
+    this.cameraController = new CameraController();
+    this.cameraController.distanceMultiplier = this.settings.cameraDistance;
+
+    // 4. Procedural PBR Textures
+    const maxAniso = this.isSoftwareGl ? 2 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.textures = createProceduralTextures(maxAniso);
+
+    // 5. Mediterranean Open World (Roads, Terrain, Landmarks, Rapier Physics)
+    this.roadNetwork = new RoadNetwork();
+    this.terrain = new TerrainSystem(this.roadNetwork, this.textures);
+    this.scene.add(this.terrain.group);
+
+    const startPoint = this.roadNetwork.pois[0]; // Costa Azzurra Coastal Highway start
+    const startGround = this.terrain.sampleGround(startPoint.x, startPoint.z);
+
+    this.rapier = new RapierPhysicsWorld();
+    void this.rapier.init({ x: startPoint.x, y: startGround.height, z: startPoint.z });
+
+    this.worldObjects = new WorldObjects(this.roadNetwork, this.terrain, this.textures, this.rapier);
+    this.scene.add(this.worldObjects.group);
+
+    // 6. Atmosphere (GTA-Style Day/Night Sky Dome, Sun Flare & Lighting) & Weather
+    this.atmosphere = new AtmosphereSystem(this.scene, this.textures, this.isSoftwareGl);
+    this.weatherSystem = new WeatherSystem(this.scene);
+
+    // 7. Motorcycle Physics Controller + Composite 3D Bike & Rider Rigs
+    const bikeSpec = getMotorcycleById(this.customization.bikeId);
+    this.controller = new MotorcycleController(
+      bikeSpec,
+      {
+        x: startPoint.x,
+        y: startGround.height,
+        z: startPoint.z,
+        heading: startPoint.heading,
+      },
+      initialOdometerKm,
+    );
+
+    this.bikeRig = buildMotorcycleRig(bikeSpec, this.customization, this.textures, this.isSoftwareGl);
+    this.riderRig = buildRiderRig(bikeSpec.category);
+    this.bikeRig.chassisGroup.add(this.riderRig.root);
+    this.scene.add(this.bikeRig.root);
+
+    // 8. Audio & Input Systems
+    this.audioEngine = new AudioEngine();
+    this.audioEngine.updateSettings(this.settings.audio);
+
+    this.inputManager = new InputManager({
+      onToggleCamera: () => {
+        if (this.gameMode === 'riding') {
+          const next = this.toggleCamera();
+          this.callbacks.onNotification(
+            next === 'first_person' ? 'First-Person Cockpit View' : 'Third-Person Chase View',
+          );
+        }
+      },
+      onInteract: () => this.handleInteract(),
+      onTogglePause: () => {
+        if (this.gameMode === 'riding') {
+          this.setGameMode('paused');
+        } else if (this.gameMode === 'paused' || this.gameMode === 'garage' || this.gameMode === 'vista') {
+          this.setGameMode('riding');
+        }
+      },
+      onToggleGarage: () => {
+        if (this.gameMode === 'riding') {
+          this.setGameMode('garage');
+        } else if (this.gameMode === 'garage') {
+          this.setGameMode('riding');
+        }
+      },
+      onResetBike: () => {
+        if (this.gameMode === 'riding') {
+          this.resetBikeToNearestRoad();
+        }
+      },
+    });
+    this.inputManager.attach();
+
+    // Apply initial graphics preset
+    this.applySettings(this.settings);
+    this.cameraController.snapToBike(this.controller.state);
+
+    // Pre-warm shaders once on GPU devices
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Event listeners (resize, WebGL context loss, garage pointer orbit)
+    window.addEventListener('resize', this.handleResize);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+
+    // Start frame loop
+    this.lastTimestamp = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  public startRiding(): void {
+    this.audioEngine.unlock();
+    this.setGameMode('riding');
+  }
+
+  public setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    if (mode === 'riding') {
+      this.audioEngine.unlock();
+    }
+    if (mode !== 'riding') {
+      this.inputManager.clearAll();
+    }
+    // Hide rider during Garage showcase so user can admire the bike saddle & tank cleanly
+    this.riderRig.setVisible(
+      mode !== 'garage' && !(mode === 'riding' && this.cameraController.mode === 'first_person'),
+    );
+    this.callbacks.onModeChange(mode);
+  }
+
+  public toggleCamera(): CameraMode {
+    const next = this.cameraController.toggleMode();
+    this.riderRig.setVisible(this.gameMode !== 'garage' && next !== 'first_person');
+    return next;
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraController.setMode(mode);
+    this.riderRig.setVisible(this.gameMode !== 'garage' && mode !== 'first_person');
+  }
+
+  public setTouchControl(partial: Partial<ControlInput>): void {
+    this.audioEngine.unlock();
+    this.inputManager.setTouchControl(partial);
+  }
+
+  public applySettings(next: GameSettings): void {
+    const prevPreset = this.settings.graphicsPreset;
+    this.settings = { ...next, audio: { ...next.audio } };
+    const preset = GRAPHICS_PRESETS[next.graphicsPreset];
+
+    this.cameraController.distanceMultiplier = next.cameraDistance;
+    this.audioEngine.updateSettings(next.audio);
+    this.worldObjects.setFoliageDensity(preset.foliageDensity);
+    this.weatherSystem.setRainCount(preset.rainCount);
+
+    if (prevPreset !== next.graphicsPreset || !this.isSoftwareGl) {
+      this.renderer.setPixelRatio(
+        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, preset.maxPixelRatio),
+      );
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
+      this.atmosphere.applyGraphicsPreset(preset, this.isSoftwareGl);
+    }
+  }
+
+  public applyCustomization(custom: BikeCustomization): void {
+    const bikeChanged = custom.bikeId !== this.customization.bikeId;
+    this.customization = { ...custom };
+    const spec = getMotorcycleById(custom.bikeId);
+    this.controller.setSpec(spec);
+
+    if (bikeChanged) {
+      // Rebuild 3D motorcycle & rider silhouette cleanly
+      this.scene.remove(this.bikeRig.root);
+      this.bikeRig.dispose();
+      this.riderRig.dispose();
+
+      this.bikeRig = buildMotorcycleRig(spec, custom, this.textures, this.isSoftwareGl);
+      this.riderRig = buildRiderRig(spec.category);
+      this.bikeRig.chassisGroup.add(this.riderRig.root);
+      this.riderRig.setVisible(
+        this.gameMode !== 'garage' && this.cameraController.mode !== 'first_person',
+      );
+      this.scene.add(this.bikeRig.root);
+    } else {
+      this.bikeRig.applyCustomization(custom);
+    }
+  }
+
+  public fastTravelToPoi(poi: WorldPOI): void {
+    const ground = this.terrain.sampleGround(poi.x, poi.z);
+    this.controller.teleport(poi.x, ground.height, poi.z, poi.heading);
+    this.cameraController.snapToBike(this.controller.state);
+    this.setGameMode('riding');
+    this.callbacks.onNotification(`Arrived at ${poi.name}`);
+  }
+
+  public resetBikeToNearestRoad(): void {
+    const s = this.controller.state;
+    const nearest = this.roadNetwork.findNearestRoadPoint(s.x, s.z);
+    this.controller.teleport(nearest.x, nearest.y, nearest.z, nearest.heading);
+    this.cameraController.snapToBike(this.controller.state);
+    this.callbacks.onNotification('Motorcycle returned to road');
+  }
+
+  public handleInteract(): void {
+    if (this.gameMode === 'vista') {
+      this.setGameMode('riding');
+      return;
+    }
+    if (this.gameMode !== 'riding') return;
+
+    const s = this.controller.state;
+    const poi = this.roadNetwork.findNearbyPoi(s.x, s.z);
+    if (!poi) return;
+
+    if (poi.type === 'gas_station') {
+      this.controller.refuel();
+      this.callbacks.onNotification(`${poi.name} — Tank refueled to 100%`);
+    } else if (poi.type === 'cafe' || poi.type === 'viewpoint' || poi.type === 'village') {
+      // Slow bike smoothly to a relaxed stop and enter panoramic Scenic Vista mode
+      this.controller.state.vx *= 0.1;
+      this.controller.state.vz *= 0.1;
+      this.setGameMode('vista');
+      this.callbacks.onNotification(`Relaxing at ${poi.name} · Press E or ESC to ride`);
+    }
+  }
+
+  private handleResize = (): void => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.callbacks.onWebGLContextLost?.();
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (this.gameMode === 'garage') {
+      this.cameraController.onPointerDown(e.clientX, e.clientY);
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (this.gameMode === 'garage') {
+      this.cameraController.onPointerMove(e.clientX, e.clientY);
+    }
+  };
+
+  private handlePointerUp = (): void => {
+    this.cameraController.onPointerUp();
+  };
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const rawDt = (now - this.lastTimestamp) / 1000;
+    this.lastTimestamp = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.elapsedTime += dt;
+
+    // FPS tracking
+    this.fpsSamples += 1;
+    this.fpsAccum += rawDt;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = Math.round(this.fpsSamples / this.fpsAccum);
+      this.fpsSamples = 0;
+      this.fpsAccum = 0;
+    }
+
+    // Dynamic Day/Night Cycle progression when enabled
+    if (this.settings.autoTimeCycle && this.gameMode !== 'paused') {
+      this.settings.timeOfDay = (this.settings.timeOfDay + dt * 0.18) % 24;
+    }
+
+    const preset = GRAPHICS_PRESETS[this.settings.graphicsPreset];
+    const s = this.controller.state;
+
+    // Step Motorcycle Physics only while actively riding (or coasting gently to a halt in vista)
+    if (this.gameMode === 'riding') {
+      const input = this.inputManager.getInput();
+      this.controller.step(
+        dt,
+        input,
+        this.settings.weather,
+        this.roadNetwork,
+        (x, z) => this.terrain.sampleGround(x, z),
+        this.rapier,
+      );
+    } else if (this.gameMode === 'vista') {
+      this.controller.step(
+        dt,
+        { throttle: 0, brake: 0.6, steer: 0, clutch: false, handbrake: false },
+        this.settings.weather,
+        this.roadNetwork,
+        (x, z) => this.terrain.sampleGround(x, z),
+        this.rapier,
+      );
+    }
+
+    // Update Atmosphere, GTA 6 Ocean Waves, Night Lights & Weather
+    this.atmosphere.update(
+      this.settings.timeOfDay,
+      this.settings.weather,
+      preset,
+      this.elapsedTime,
+      s.x,
+      s.y,
+      s.z,
+      this.camera,
+      s.isInTunnel,
+      this.scene,
+    );
+
+    this.terrain.update({
+      elapsedTime: this.elapsedTime,
+      sunElevation: this.atmosphere.sunElevation,
+      sunDir: this.atmosphere.sunDir,
+      sunColor: this.atmosphere.cSun,
+      skyZenith: this.atmosphere.cZenith,
+      skyHorizon: this.atmosphere.cHorizon,
+      fogColor: this.atmosphere.cFog,
+      fogDensity: this.atmosphere.fog.density,
+    });
+    this.worldObjects.setNightFactor(this.atmosphere.nightFactor);
+
+    this.weatherSystem.update(
+      dt,
+      this.settings.weather,
+      s.x,
+      s.y,
+      s.z,
+      s.vx,
+      s.vz,
+      s.isInTunnel,
+    );
+    this.terrain.setRoadWetness(this.weatherSystem.wetness);
+
+    // Update 3D Motorcycle & Rider meshes
+    const headlightsOn = this.atmosphere.nightFactor > 0.35 || s.isInTunnel || this.settings.weather === 'rain';
+    this.bikeRig.updateFromPhysics(s, headlightsOn);
+    this.riderRig.updateFromPhysics(s);
+    this.bikeRig.root.updateMatrixWorld(true);
+
+    // Update Camera
+    this.cameraController.update(
+      dt,
+      this.camera,
+      s,
+      this.gameMode,
+      (x, z) => this.terrain.sampleGround(x, z).height,
+      this.bikeRig.chassisGroup.matrixWorld,
+    );
+
+    // Update Procedural Audio
+    this.audioEngine.update(
+      s,
+      this.controller.spec,
+      this.settings.weather,
+      this.cameraController.mode,
+      this.gameMode === 'paused' || this.gameMode === 'title',
+    );
+
+    // Render Scene
+    this.renderer.render(this.scene, this.camera);
+
+    // Emit React HUD telemetry at ~24 Hz
+    this.telemetryTimer += dt;
+    if (this.telemetryTimer >= 0.042) {
+      this.telemetryTimer = 0;
+      const nearbyPoi = this.roadNetwork.findNearbyPoi(s.x, s.z);
+
+      if (this.gameMode === 'riding' && s.currentZone !== this.currentZoneMemo) {
+        this.currentZoneMemo = s.currentZone;
+      }
+
+      this.callbacks.onTelemetry({
+        speedKmh: Math.round(s.speedMs * 3.6),
+        rpm: Math.round(s.rpm),
+        maxRpm: this.controller.spec.maxRpm,
+        redlineRpm: this.controller.spec.redlineRpm,
+        gear: s.speedMs < 0.4 && s.throttleApplied < 0.05 ? 0 : s.gear,
+        fuelPercent: s.fuelPercent,
+        leanAngleDeg: (s.leanAngle * 180) / Math.PI,
+        throttle: s.throttleApplied,
+        brake: s.brakeApplied,
+        suspensionFront: s.suspensionFront,
+        suspensionRear: s.suspensionRear,
+        positionX: s.x,
+        positionY: s.y,
+        positionZ: s.z,
+        headingRad: s.heading,
+        isOnRoad: s.isOnRoad,
+        isInTunnel: s.isInTunnel,
+        currentZone: s.currentZone,
+        nearbyPoi,
+        distanceTraveledKm: s.distanceTraveledKm,
+        timeOfDay: this.settings.timeOfDay,
+        weather: this.settings.weather,
+        cameraMode: this.cameraController.mode,
+        fps: this.currentFps,
+      });
+    }
+
+    this.scheduleNextFrame();
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+
+    this.inputManager.detach();
+    this.audioEngine.dispose();
+    this.rapier.dispose();
+    this.bikeRig.dispose();
+    this.riderRig.dispose();
+    this.worldObjects.dispose();
+    this.terrain.dispose();
+    this.atmosphere.dispose();
+    this.weatherSystem.dispose();
+    this.textures.dispose();
+    this.envRenderTarget.dispose();
+    this.renderer.dispose();
+
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
