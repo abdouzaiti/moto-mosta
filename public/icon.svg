@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#070b16"/>
+      <stop offset="58%" stop-color="#1f1e36"/>
+      <stop offset="72%" stop-color="#d94e1f"/>
+      <stop offset="100%" stop-color="#0c121e"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe97d"/>
+      <stop offset="100%" stop-color="#ff6b26"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <path d="M 96 310 A 168 168 0 0 1 416 310" fill="none" stroke="#f59e0b" stroke-width="26" stroke-linecap="round"/>
+  <path d="M 164 292 A 92 92 0 0 1 348 292 Z" fill="url(#sun)"/>
+  <rect x="76" y="292" width="360" height="10" rx="5" fill="#ff9438"/>
+  <polygon points="236,302 276,302 384,436 128,436" fill="#0f172a"/>
+  <rect x="250" y="318" width="12" height="24" rx="4" fill="#fbbf24"/>
+  <rect x="248" y="362" width="16" height="32" rx="5" fill="#fbbf24"/>
+  <rect x="246" y="408" width="20" height="24" rx="5" fill="#fbbf24"/>
+</svg>

@@ -3,7 +3,9 @@ import {
   Camera,
   CloudRain,
   CloudSun,
+  Maximize2,
   Menu,
+  Minimize2,
   Moon,
   RotateCcw,
   Sun,
@@ -16,12 +18,15 @@ interface TopOverlayHUDProps {
   telemetry: TelemetryData;
   gameMode: GameMode;
   notification: string | null;
+  isFullscreen: boolean;
+  isStandalone: boolean;
   onToggleCamera: () => void;
   onOpenGarage: () => void;
   onOpenPause: () => void;
   onCycleWeather: () => void;
   onCycleTime: () => void;
   onToggleSunset: () => void;
+  onToggleFullscreen: () => void;
   onInteract: () => void;
   onResetBike: () => void;
 }
@@ -42,12 +47,15 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
   telemetry,
   gameMode,
   notification,
+  isFullscreen,
+  isStandalone,
   onToggleCamera,
   onOpenGarage,
   onOpenPause,
   onCycleWeather,
   onCycleTime,
   onToggleSunset,
+  onToggleFullscreen,
   onInteract,
   onResetBike,
 }) => {
@@ -56,8 +64,8 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
 
   return (
     <>
-      {/* Top Bar: Quiet left metadata + compact right icon actions */}
-      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between p-3 sm:p-5">
+      {/* Top Bar: Quiet left metadata + compact right icon actions (safe-area aware for notched phones) */}
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between p-3 sm:p-5 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
         {/* Top-left: Quiet wordmark & clock/weather */}
         <div className="pointer-events-auto flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#080c14]/75 border border-white/10">
           <span className="font-display font-bold tracking-wider text-base text-white whitespace-nowrap">
@@ -139,6 +147,25 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
             >
               {weatherIcon(telemetry.weather)}
             </button>
+
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Exit Full Screen' : 'Full Screen (Hide Browser Bar)'}
+                className={`h-9 w-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                  isFullscreen
+                    ? 'bg-amber-400/20 border-amber-400/70 text-amber-300'
+                    : 'bg-[#080c14]/75 hover:bg-[#131c2b] border-white/12 text-slate-100'
+                }`}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
 
             <button
               type="button"

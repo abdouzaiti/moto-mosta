@@ -11,6 +11,7 @@ import type {
   WorldPOI,
 } from './config/types';
 import type { GameEngine } from './game/engine/GameEngine';
+import { useFullscreen } from './hooks/useFullscreen';
 import { GarageOverlay } from './ui/garage/GarageOverlay';
 import { MinimapHUD } from './ui/hud/MinimapHUD';
 import { MobileControls } from './ui/hud/MobileControls';
@@ -71,6 +72,17 @@ export default function App() {
   }));
   const [notification, setNotification] = useState<string | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [showFullscreenGuide, setShowFullscreenGuide] = useState(false);
+
+  const {
+    isFullscreen,
+    isStandalone,
+    isIOS,
+    isInstallable,
+    enterFullscreen,
+    toggleFullscreen,
+    installApp,
+  } = useFullscreen();
 
   const engineRef = useRef<GameEngine | null>(null);
   const notifTimerRef = useRef<number>(0);
@@ -171,6 +183,33 @@ export default function App() {
     engineRef.current?.fastTravelToPoi(poi);
   }, []);
 
+  const handleToggleFullscreen = useCallback(async () => {
+    const result = await toggleFullscreen();
+    if (result === 'entered') {
+      showNotification('Full Screen · Browser Bar Hidden');
+    } else if (result === 'exited') {
+      showNotification('Exited Full Screen');
+    } else if (result === 'ios_guide' || result === 'unsupported') {
+      setShowFullscreenGuide(true);
+    }
+  }, [toggleFullscreen, showNotification]);
+
+  const handleStartRiding = useCallback(() => {
+    // Automatically expand to full-screen on mobile phones during the user's tap gesture
+    if (isTouchDevice && !isFullscreen && !isStandalone) {
+      void enterFullscreen();
+    }
+    engineRef.current?.startRiding();
+  }, [isTouchDevice, isFullscreen, isStandalone, enterFullscreen]);
+
+  const handleInstallApp = useCallback(async () => {
+    const accepted = await installApp();
+    if (accepted) {
+      setShowFullscreenGuide(false);
+      showNotification('App Installed · Launch from Home Screen for Full Screen');
+    }
+  }, [installApp, showNotification]);
+
   const showMobileControls = useMemo(() => {
     if (gameMode !== 'riding') return false;
     if (settings.showTouchControls === 'on') return true;
@@ -195,8 +234,13 @@ export default function App() {
       {gameMode === 'title' && (
         <TitleOverlay
           customization={customization}
-          onStartRiding={() => engineRef.current?.startRiding()}
+          isFullscreen={isFullscreen}
+          isStandalone={isStandalone}
+          isInstallable={isInstallable}
+          onStartRiding={handleStartRiding}
           onOpenGarage={() => engineRef.current?.setGameMode('garage')}
+          onToggleFullscreen={handleToggleFullscreen}
+          onInstallApp={handleInstallApp}
         />
       )}
 
@@ -206,6 +250,8 @@ export default function App() {
           telemetry={telemetry}
           gameMode={gameMode}
           notification={notification}
+          isFullscreen={isFullscreen}
+          isStandalone={isStandalone}
           onToggleCamera={() => {
             const next = engineRef.current?.toggleCamera();
             if (next) {
@@ -219,6 +265,7 @@ export default function App() {
           onCycleWeather={handleCycleWeather}
           onCycleTime={handleCycleTime}
           onToggleSunset={handleToggleSunsetMode}
+          onToggleFullscreen={handleToggleFullscreen}
           onInteract={() => engineRef.current?.handleInteract()}
           onResetBike={() => engineRef.current?.resetBikeToNearestRoad()}
         />
@@ -262,6 +309,52 @@ export default function App() {
           onFastTravel={handleFastTravel}
           onResetBike={() => engineRef.current?.resetBikeToNearestRoad()}
         />
+      )}
+
+      {/* Full-Screen Phone Guide Modal (iPhone Safari / browsers that restrict Fullscreen API) */}
+      {showFullscreenGuide && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#0b111d] border border-white/15 p-5 shadow-2xl">
+            <h3 className="font-display text-xl font-bold tracking-wide text-white">
+              Full Screen Without Browser Bar
+            </h3>
+            {isIOS ? (
+              <p className="mt-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                iPhone Safari hides the search bar when opened from your Home Screen:
+                <br />
+                1. Tap the <strong className="text-white">Share</strong> button at the bottom of
+                Safari.
+                <br />
+                2. Tap <strong className="text-amber-300">Add to Home Screen</strong>, then open{' '}
+                <strong className="text-white">MotoHorizon</strong> from your Home Screen.
+              </p>
+            ) : (
+              <p className="mt-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                To hide the browser address bar permanently on your phone, tap{' '}
+                <strong className="text-amber-300">Install App</strong> below or choose{' '}
+                <strong className="text-white">Add to Home screen</strong> in your browser menu.
+              </p>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              {isInstallable && (
+                <button
+                  type="button"
+                  onClick={handleInstallApp}
+                  className="px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  Install Full-Screen App
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowFullscreenGuide(false)}
+                className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-medium cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );
