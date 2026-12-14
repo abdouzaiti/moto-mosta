@@ -1418,15 +1418,16 @@ export function buildCoastalLinkRoad(
     for (let i = 0; i < 3400; i++) {
       const d = gRand() * totalLen;
       const f = sampleFrameAtDist(frames, d);
-      const inlandDist = f.halfWidth + 4.4 + Math.pow(gRand(), 0.78) * 68;
+      const inlandDist = f.halfWidth + 5.2 + Math.pow(gRand(), 0.78) * 66;
       const gx = f.x - f.rx * inlandDist;
       const gz = f.z - f.rz * inlandDist;
 
-      // Stay well clear of coastal NAFTAL station forecourt (132, 224), Rond-Point #1 (604, 192) & any asphalt road
-      if (Math.hypot(gx - 132, gz - 224) < 36) continue;
-      if (Math.hypot(gx - 604, gz - 192) < 28) continue;
+      // Stay well clear of coastal NAFTAL station forecourt (132, 224), Rond-Point #1 (604, 192), Sablettes city & any road/sidewalk
+      if (gx > 572) continue;
+      if (Math.hypot(gx - 132, gz - 224) < 38) continue;
+      if (Math.hypot(gx - 604, gz - 192) < 34) continue;
       const rq = roadNetwork.queryRoad(gx, gz);
-      if (rq.distance < rq.halfWidth + 3.4) continue;
+      if (rq.distance < rq.halfWidth + 4.8) continue;
 
       const gy = terrain.getHeight(gx, gz);
       if (gy < 2.4) continue;

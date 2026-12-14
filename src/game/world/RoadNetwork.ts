@@ -129,15 +129,7 @@ export class RoadNetwork {
     ];
     this.addRoadFromNodes('cypress_canyon', cypressCutNodes, false, 128);
 
-    // 3. Phare de Cap Ivi Headland Overlook Spur (branches directly off Rond-Point #2 at end of Sablettes!)
-    const overlookSpurNodes: RoadNode[] = [
-      { x: 604, y: 4.5, z: -92, width: 9.8, zone: 'Cap Ivi · Phare' },
-      { x: 654, y: 9.2, z: -64, width: 9.5, zone: 'Cap Ivi · Phare' },
-      { x: 682, y: 12.8, z: -18, width: 11.5, zone: 'Cap Ivi · Phare' },
-    ];
-    this.addRoadFromNodes('punta_bianca_spur', overlookSpurNodes, false, 40);
-
-    // 4. Gentle Rolling Hills Connector (connects Plaine de Mostaganem north to Plaine de Kharrouba)
+    // 3. Gentle Rolling Hills Connector (connects Plaine de Mostaganem north to Plaine de Kharrouba)
     const mountainConnectorNodes: RoadNode[] = [
       { x: -95, y: 12.0, z: 22, width: 9.8, zone: 'Plaine de Mostaganem' },
       { x: -45, y: 13.0, z: -95, width: 9.8, zone: 'Collines de Kharrouba' },
@@ -211,7 +203,7 @@ export class RoadNetwork {
   }
 
   private buildSpatialGrid(): void {
-    const pad = 28; // Expand bounding box for smooth terrain transition queries
+    const pad = 42; // Expand bounding box for wide seamless terrain-to-road grading
     for (let i = 0; i < this.segments.length; i++) {
       const s = this.segments[i];
       const minX = Math.floor((Math.min(s.ax, s.bx) - pad) / CELL_SIZE);
@@ -293,24 +285,13 @@ export class RoadNetwork {
       {
         id: 'poi_sablettes_north_rondpoint',
         name: 'Rond-Point Nord Sablettes',
-        subtitle: 'Northern beachfront roundabout connecting Plage Sablettes, Tigditt & Cap Ivi',
+        subtitle: 'Northern beachfront roundabout overlooking the long sandy Plage Sablettes',
         type: 'viewpoint',
         x: 616,
         z: -68,
         heading: -Math.PI * 0.85,
         interactRadius: 24,
         actionLabel: 'Admire Sablettes Bay',
-      },
-      {
-        id: 'poi_punta_bianca',
-        name: 'Phare de Cap Ivi · Mostaganem',
-        subtitle: 'Panoramic cliffside lighthouse & coastal rock arch',
-        type: 'viewpoint',
-        x: 682,
-        z: -18,
-        heading: Math.PI * 0.35,
-        interactRadius: 18,
-        actionLabel: 'Admire Cap Ivi Vista',
       },
       {
         id: 'poi_cafe_riviera',

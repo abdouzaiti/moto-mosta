@@ -7,7 +7,7 @@ import type { RoadNetwork, RoadSplineData } from './RoadNetwork';
 
 export const SEA_LEVEL = 0.0;
 const WORLD_SIZE = 1800;
-const TERRAIN_SEGMENTS = 240;
+const TERRAIN_SEGMENTS = 360;
 
 export interface OceanEnvironmentParams {
   elapsedTime: number;
@@ -287,17 +287,7 @@ export class TerrainSystem {
       for (let i = 0; i < size; i++) {
         const u = i / (size - 1);
         const x = (u - 0.5) * WORLD_SIZE;
-        let h = this.getHeight(x, z);
-
-        // Include Cap Ivi offshore sea stack & coastal arch footprint so foam breaks around them
-        const dStack = Math.hypot(x - 716, z - 10);
-        if (dStack < 34) {
-          h = Math.max(h, (1 - dStack / 34) * 18 - 2);
-        }
-        const dArchPillar = Math.hypot(x - 760, z - 4);
-        if (dArchPillar < 16) {
-          h = Math.max(h, (1 - dArchPillar / 16) * 12 - 2);
-        }
+        const h = this.getHeight(x, z);
 
         // Encode -8m..+24m into 0..255
         const normH = clamp((h + 8) / 32, 0, 1);
@@ -319,46 +309,45 @@ export class TerrainSystem {
   }
 
   /**
-   * Computes raw natural Mostaganem Mediterranean elevation before road carving.
-   * Clean gentle rolling coastal hills — all excess jagged alpine mountains removed!
+   * Computes raw natural Mostaganem Mediterranean elevation before road/city/beach grading.
+   * Clean, flat-to-gently-undulating coastal plain — ZERO mountains on Sablettes beach or cities!
    */
   public getNaturalHeight(x: number, z: number): number {
-    // Broad landmass mask shifted cleanly east to embrace Corniche Salamandre -> 555m Coastal Road -> Plage Sablettes
-    const radial = Math.hypot((x - 140) * 0.84, (z + 15) * 1.05);
-    const islandFalloff = 1 - smoothstep(475, 625, radial);
+    // Broad landmass mask covering Mostaganem, Salamandre, Route Côtière & long Plage Sablettes
+    const radial = Math.hypot((x - 135) * 0.82, (z + 15) * 1.04);
+    const islandFalloff = 1 - smoothstep(495, 650, radial);
 
-    // Cap Ivi Headland Peninsula jutting into the sea past Rond-Point Nord Sablettes
-    const capIviPeninsula = Math.exp(
-      -((x - 682) * (x - 682) / 6400 + (z + 18) * (z + 18) / 6800),
-    );
-
-    // Curved southern cliff drop hugging Corniche Salamandre & extended ~555m Route Côtière Salamandre–Sablettes
-    let coastZ = 281;
+    // Curved southern coastline hugging Corniche Salamandre & extended ~555m Route Côtière Salamandre–Sablettes
+    // Kept just outside the seawalls & 3 mini-parking aprons so water/cliff never pokes up onto sidewalks!
+    let coastZ = 286;
     if (x > 100) {
-      if (x < 180) coastZ = lerp(281, 304, smoothstep(100, 180, x));
-      else if (x < 258) coastZ = lerp(304, 270, smoothstep(180, 258, x));
-      else if (x < 340) coastZ = lerp(270, 298, smoothstep(258, 340, x));
-      else if (x < 424) coastZ = lerp(298, 262, smoothstep(340, 424, x));
-      else if (x < 504) coastZ = lerp(262, 282, smoothstep(424, 504, x));
-      else coastZ = lerp(282, 210, smoothstep(504, 615, x));
+      if (x < 180) coastZ = lerp(286, 308, smoothstep(100, 180, x));
+      else if (x < 258) coastZ = lerp(308, 272, smoothstep(180, 258, x));
+      else if (x < 340) coastZ = lerp(272, 302, smoothstep(258, 340, x));
+      else if (x < 424) coastZ = lerp(302, 264, smoothstep(340, 424, x));
+      else if (x < 504) coastZ = lerp(264, 286, smoothstep(424, 504, x));
+      else coastZ = lerp(286, 218, smoothstep(504, 615, x));
     }
-    const southSeaMask = smoothstep(coastZ, coastZ + 22, z) * (1 - capIviPeninsula * 0.94);
+    const southSeaMask = smoothstep(coastZ, coastZ + 20, z);
+
+    // Eastern sea drop past the long sandy Plage Sablettes shoreline (zero mountains or peninsulas!)
+    const eastSeaMask = smoothstep(695, 745, x);
 
     // Northern cove inlet directly underneath Viaduc de Mostaganem (x ~ 528, z ~ -188)
     const coveInlet = Math.exp(
       -((x - 528) * (x - 528) / 5600 + (z + 188) * (z + 188) / 5600),
     );
 
-    // Gentle natural Mostaganem rolling hills & coastal plains (excess mountains deleted!)
-    const hills =
-      10.2 +
-      fbm2D(x * 0.0032, z * 0.0032, 3) * 5.2 +
-      fbm2D(x * 0.0085 + 7.1, z * 0.0085 - 4.3, 2) * 1.8;
+    // Soft, low Mostaganem coastal plain (no mountains, no steep roadside walls)
+    const plain =
+      5.8 +
+      fbm2D(x * 0.0028, z * 0.0028, 3) * 2.4 +
+      fbm2D(x * 0.0075 + 7.1, z * 0.0075 - 4.3, 2) * 0.75;
 
-    let h = hills * islandFalloff;
+    let h = plain * islandFalloff;
 
-    // Carve coastal cliffs & cove below sea level
-    h = lerp(h, -5.5, clamp(southSeaMask, 0, 1));
+    // Carve coastal cliffs, eastern sea & northern cove below sea level
+    h = lerp(h, -5.5, clamp(Math.max(southSeaMask, eastSeaMask), 0, 1));
     h = lerp(h, -5.8, clamp(coveInlet * 1.15, 0, 1));
 
     // Sea floor outside landmass
@@ -370,44 +359,66 @@ export class TerrainSystem {
   }
 
   /**
-   * Final terrain elevation blended smoothly to road splines (except bridges and tunnels).
+   * Final terrain elevation blended cleanly below roads, sidewalks, mini-parkings,
+   * flat city terraces, and the long sandy Plage Sablettes (ZERO ground clipping!).
    */
   public getHeight(x: number, z: number): number {
-    const raw = this.getNaturalHeight(x, z);
+    let h = this.getNaturalHeight(x, z);
+
+    // 1. Flat Salamandre City urban plateau (inland of Corniche Salamandre: x -220..+120, z 140..274)
+    if (x > -220 && x < 126 && z > 135 && z < 276) {
+      const fx = smoothstep(-220, -185, x) * (1 - smoothstep(104, 126, x));
+      const fz = smoothstep(135, 168, z) * (1 - smoothstep(266, 276, z));
+      const salamandreCityBlend = fx * fz;
+      if (salamandreCityBlend > 0.001) {
+        h = lerp(h, 4.18, salamandreCityBlend);
+      }
+    }
+
+    // 2. Flat Mostaganem / Tigditt City plain behind Plage Sablettes (x 410..624, z -145..+215)
+    // Eliminates ALL hills and mountains inside the city and behind Sablettes beach!
+    if (x > 410 && x < 626 && z > -148 && z < 218) {
+      const fx = smoothstep(410, 452, x) * (1 - smoothstep(612, 626, x));
+      const fz = smoothstep(-148, -116, z) * (1 - smoothstep(186, 218, z));
+      const cityBlend = fx * fz;
+      if (cityBlend > 0.001) {
+        h = lerp(h, 4.24, cityBlend);
+      }
+    }
+
+    // 3. Wide, cleanly recessed Road + Sidewalk corridor so NO terrain triangle ever pokes above road or trotoires
     const road = this.roadNetwork.queryRoad(x, z);
-
-    let h = raw;
-
-    if (road.distance <= 34) {
+    if (road.distance <= 40) {
       if (road.isBridge) {
-        h = Math.min(raw, -3.5);
+        h = Math.min(h, -3.5);
       } else if (road.isTunnel && road.distance > road.halfWidth + 2.5) {
-        h = raw;
+        // Keep terrain over tunnel barrel
       } else if (road.isTunnel) {
-        h = road.roadY - 0.08;
+        h = road.roadY - 0.28;
       } else {
-        const flatRadius = road.halfWidth + 2.4;
-        const blendOuter = road.halfWidth + 19.5;
+        const flatRadius = road.halfWidth + 7.2;
+        const blendOuter = road.halfWidth + 30.0;
+        const targetRoadGround = road.roadY - 0.34;
         if (road.distance <= flatRadius) {
-          h = road.roadY - 0.08;
+          h = targetRoadGround;
         } else {
           const blend = smoothstep(flatRadius, blendOuter, road.distance);
-          h = lerp(road.roadY - 0.08, raw, blend);
+          h = lerp(targetRoadGround, h, blend);
         }
       }
     }
 
-    // Flat Salamandre seafront urban terrace on the inland side of the Corniche (x: -158..+106, z: 212..276)
-    if (x > -158 && x < 108 && z > 212 && z < 276) {
-      const fx = smoothstep(-158, -138, x) * (1 - smoothstep(92, 108, x));
-      const fz = smoothstep(212, 228, z) * (1 - smoothstep(262, 276, z));
-      const plazaBlend = fx * fz;
-      if (plazaBlend > 0.001) {
-        h = lerp(h, 4.35, plazaBlend);
+    // 4. Clean recessed grading under Corniche Salamandre seaside concrete promenade (x -165..+110, z 268..296)
+    if (x > -165 && x < 110 && z > 266 && z < 298) {
+      const fx = smoothstep(-165, -148, x) * (1 - smoothstep(98, 110, x));
+      const fz = smoothstep(266, 272, z) * (1 - smoothstep(286, 298, z));
+      const promBlend = fx * fz;
+      if (promBlend > 0.001) {
+        h = lerp(h, 4.02, promBlend);
       }
     }
 
-    // Flat grading under all 3 oceanfront Mini-Parking Bays & their smooth flares along Route Côtière
+    // 5. Wide recessed grading under all 3 oceanfront Mini-Parking Bays, tapers & seaward cobblestone sidewalks!
     for (let pIdx = 0; pIdx < this.coastalMiniParkings.length; pIdx++) {
       const pk = this.coastalMiniParkings[pIdx];
       const dx = x - pk.centerX;
@@ -416,64 +427,71 @@ export class TerrainSystem {
       const seaOff = dx * pk.rx + dz * pk.rz;
       const halfL = pk.bayLength * 0.5 + pk.taperLength;
       const halfD = pk.bayDepth * 0.5;
-      if (Math.abs(along) < halfL + 10 && seaOff > -(halfD + 7) && seaOff < halfD + 12) {
-        const ml = 1 - smoothstep(halfL + 1.5, halfL + 10, Math.abs(along));
-        const md =
-          smoothstep(-(halfD + 7), -(halfD - 1), seaOff) *
-          (1 - smoothstep(halfD + 4.4, halfD + 12, seaOff));
-        const pkBlend = ml * md;
-        if (pkBlend > 0.001) {
-          h = lerp(h, pk.centerY - 0.06, pkBlend);
+      // Cover entire bay + both tapers + highway side + full 4.4m seaward grey stone sidewalk + margin
+      if (Math.abs(along) < halfL + 16 && seaOff > -(halfD + 14) && seaOff < halfD + 18) {
+        const ml = 1 - smoothstep(halfL + 4.5, halfL + 16, Math.abs(along));
+        const innerFade = smoothstep(-(halfD + 14), -(halfD + 4), seaOff);
+        if (seaOff <= halfD + 6.2) {
+          const pkBlend = ml * innerFade;
+          if (pkBlend > 0.001) {
+            h = lerp(h, pk.centerY - 0.36, pkBlend);
+          }
+        } else {
+          // Drop cleanly down below cliff seawall on sea side of mini-parking
+          const seaDropT = smoothstep(halfD + 6.2, halfD + 15.5, seaOff);
+          const outerMask = ml * (1 - smoothstep(halfD + 14, halfD + 18, seaOff));
+          h = lerp(h, lerp(pk.centerY - 0.36, -5.0, seaDropT), outerMask);
         }
       }
     }
 
-    // Rond-Point #1 (South Sablettes) circular plaza flat grading at (604, 192)
+    // 6. Both Sablettes Roundabouts: wide recessed circular grading (ZERO dirt clipping aprons!)
     const dRondPointSouth = Math.hypot(x - 604, z - 192);
-    if (dRondPointSouth < 36) {
-      const rpBlend = 1 - smoothstep(22, 36, dRondPointSouth);
-      h = lerp(h, 4.46, rpBlend);
+    if (dRondPointSouth < 44) {
+      const rpBlend = 1 - smoothstep(26.5, 44, dRondPointSouth);
+      h = lerp(h, 4.14, rpBlend);
     }
 
-    // Rond-Point #2 (North Sablettes / Fin de Sablettes) circular plaza flat grading at (604, -92)
     const dRondPointNorth = Math.hypot(x - 604, z + 92);
-    if (dRondPointNorth < 36) {
-      const rpBlend = 1 - smoothstep(22, 36, dRondPointNorth);
-      h = lerp(h, 4.46, rpBlend);
+    if (dRondPointNorth < 44) {
+      const rpBlend = 1 - smoothstep(26.5, 44, dRondPointNorth);
+      h = lerp(h, 4.14, rpBlend);
     }
 
-    // Plage Sablettes (شاطئ الصابلات): Wide golden sandy beach shelf spanning between BOTH roundabouts (z: 176 -> -76)
+    // 7. Plage Sablettes (شاطئ الصابلات): LONG, WIDE, PURE GOLDEN SANDY BEACH — ZERO MOUNTAINS!
+    // Stretches smoothly from south of Rond-Point Sud (z = +218) past Rond-Point Nord (z = -126)
     {
-      const along = 176 - z; // 0..252m running south-to-north along Sablettes beachfront
-      if (along > -16 && along < 268) {
-        const arcFrac = clamp(along / 252, 0, 1);
-        const bayCenterX = 622 + Math.sin(arcFrac * Math.PI) * 12.5;
-        const seaOff = x - bayCenterX; // <0 inland café terrace, 0..20 road+promenade, 20..68 wide golden beach, >68 sea
-        if (seaOff > -38 && seaOff < 118) {
-          const alongMask = smoothstep(-16, 8, along) * (1 - smoothstep(242, 268, along));
+      const along = 212 - z; // 0..332m continuous long sandy beachfront
+      if (along > -24 && along < 356) {
+        const bayFrac = clamp((176 - z) / 252, 0, 1);
+        const bayCenterX = 622 + Math.sin(bayFrac * Math.PI) * 12.5;
+        const seaOff = x - bayCenterX;
+        if (seaOff > -44 && seaOff < 148) {
+          const alongMask = smoothstep(-24, 14, along) * (1 - smoothstep(318, 356, along));
           let targetH = h;
           let strength = 0;
 
-          if (seaOff < 7) {
-            targetH = 4.44;
-            strength = smoothstep(-38, -24, seaOff);
-          } else if (seaOff < 20) {
-            const t = smoothstep(7, 20, seaOff);
-            targetH = lerp(4.4, 2.35, t);
+          if (seaOff < 6.5) {
+            // Flat recessed road & café terrace level
+            targetH = 4.16;
+            strength = smoothstep(-44, -22, seaOff);
+          } else if (seaOff < 19.5) {
+            // Cleanly tucked beneath the 12.4m Sablettes mosaic promenade & stone retaining wall
+            const t = smoothstep(6.5, 19.5, seaOff);
+            targetH = lerp(4.12, 2.1, t);
             strength = 1;
-          } else if (seaOff < 68) {
-            // Wide 48m sun-drenched golden sand beach sloping smoothly into surf!
-            const t = (seaOff - 20) / 48;
-            targetH = lerp(2.35, -0.45, t);
+          } else if (seaOff < 88) {
+            // Long, wide 68.5m pure flat/gently-sloping golden sandy beach straight into the surf!
+            const t = (seaOff - 19.5) / 68.5;
+            targetH = lerp(2.1, -0.52, t);
             strength = 1;
           } else {
-            const t = smoothstep(68, 102, seaOff);
-            targetH = lerp(-0.45, -5.6, t);
-            strength = 1 - smoothstep(100, 118, seaOff);
+            const t = smoothstep(88, 128, seaOff);
+            targetH = lerp(-0.52, -5.8, t);
+            strength = 1 - smoothstep(126, 148, seaOff);
           }
 
-          const capKeep = Math.exp(-((x - 682) * (x - 682) / 4800 + (z + 18) * (z + 18) / 4800));
-          const mask = clamp(alongMask * strength * (1 - capKeep), 0, 1);
+          const mask = clamp(alongMask * strength, 0, 1);
           if (mask > 0.001) {
             h = lerp(h, targetH, mask);
           }
@@ -481,17 +499,23 @@ export class TerrainSystem {
       }
     }
 
-    // Flat service-plaza grading under both NAFTAL highway gas stations
+    // 8. Flat service-plaza grading under both NAFTAL highway gas stations (recessed below forecourt concrete)
     const dCoastStation = Math.hypot(x - 132, z - 224);
-    if (dCoastStation < 34) {
-      const sBlend = smoothstep(23, 34, dCoastStation);
-      h = lerp(4.85, h, sBlend);
+    if (dCoastStation < 38) {
+      const sBlend = smoothstep(25, 38, dCoastStation);
+      h = lerp(4.42, h, sBlend);
     }
 
     const dValleyStation = Math.hypot(x + 242, z + 31);
-    if (dValleyStation < 34) {
-      const sBlend = smoothstep(23, 34, dValleyStation);
-      h = lerp(11.15, h, sBlend);
+    if (dValleyStation < 38) {
+      const sBlend = smoothstep(25, 38, dValleyStation);
+      h = lerp(10.85, h, sBlend);
+    }
+
+    // 9. Final strict road & sidewalk clearance guarantee:
+    // Ensures NO ground triangle can ever poke upward through ANY road or adjacent trotoire!
+    if (!road.isBridge && !road.isTunnel && road.distance <= road.halfWidth + 5.4) {
+      h = Math.min(h, road.roadY - 0.28);
     }
 
     return h;
@@ -562,7 +586,7 @@ export class TerrainSystem {
       }
     }
 
-    // Solid grey stone sidewalk physics along seaward side of extended Route Côtière Salamandre–Sablettes
+    // Solid grey stone sidewalk physics along BOTH sides of extended Route Côtière Salamandre–Sablettes
     if (road.roadId === 'grand_loop' && x >= 98 && x <= 596 && z >= 190) {
       let tx = road.dirX;
       let tz = road.dirZ;
@@ -574,6 +598,15 @@ export class TerrainSystem {
       if (seaSide > road.halfWidth - 0.25 && seaSide <= road.halfWidth + 4.6) {
         return {
           height: road.roadY + 0.22,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          isWater: false,
+        };
+      }
+      if (seaSide < -(road.halfWidth - 0.25) && seaSide >= -(road.halfWidth + 2.4)) {
+        return {
+          height: road.roadY + 0.2,
           normalX: 0,
           normalY: 1,
           normalZ: 0,
@@ -614,7 +647,7 @@ export class TerrainSystem {
     const invLen = 1 / Math.hypot(-hx, 2 * eps, -hz);
 
     return {
-      height: road.isOnRoad ? Math.max(h, road.roadY) : h,
+      height: road.isOnRoad ? Math.max(h, road.roadY + 0.06) : h,
       normalX: -hx * invLen,
       normalY: (2 * eps) * invLen,
       normalZ: -hz * invLen,

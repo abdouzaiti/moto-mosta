@@ -40,7 +40,6 @@ export class WorldObjects {
     this.buildSablettesWaterfront(roadNetwork, terrain, textures, rapier);
     this.buildGasStations(terrain, rapier);
     this.buildRoadsideCafe(terrain, rapier);
-    this.buildPuntaBiancaOverlookAndSeaStack(terrain, textures, rapier);
     this.buildRoadsideGuardrailsAndSigns(roadNetwork);
     this.buildMediterraneanForestsAndRocks(roadNetwork, terrain);
     this.buildCoastalPalmTrees(roadNetwork, terrain);
@@ -608,130 +607,7 @@ export class WorldObjects {
     rapier.addStaticBox({ x: cx, y: cy + 2, z: cz, hx: 4.5, hy: 2, hz: 2.5, rotY: 0.72 });
   }
 
-  // --- 6. Punta Bianca Cliffside Viewpoint, Lighthouse & Coastal Sea Stack ---
-  private buildPuntaBiancaOverlookAndSeaStack(
-    terrain: TerrainSystem,
-    textures: ProceduralTexturePack,
-    rapier: RapierPhysicsWorld,
-  ): void {
-    const stoneMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        map: textures.stoneBridgeMap,
-        color: 0xd8cdb8,
-        roughness: 0.86,
-      }),
-    );
-
-    // Coastal Lighthouse on Cap Ivi / Mostaganem eastern headland (framing the northern end of Plage Sablettes!)
-    const lhX = 692;
-    const lhZ = -12;
-    const lhY = terrain.getHeight(lhX, lhZ);
-    const lhGroup = new THREE.Group();
-    lhGroup.position.set(lhX, lhY - 0.5, lhZ);
-
-    const lhWhite = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.68 }),
-    );
-    const lhRed = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xc83728, roughness: 0.55 }),
-    );
-    const beaconMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfff5cc,
-        emissive: 0xffd266,
-        emissiveIntensity: 2.8,
-      }),
-    );
-
-    const tower = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.8, 2.9, 17, 16)),
-      lhWhite,
-    );
-    tower.position.y = 8.5;
-    tower.castShadow = true;
-    lhGroup.add(tower);
-
-    const stripeBand = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(2.15, 2.38, 3.4, 16)),
-      lhRed,
-    );
-    stripeBand.position.y = 11.2;
-    lhGroup.add(stripeBand);
-
-    const lantern = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(1.35, 1.35, 2.4, 14)),
-      beaconMat,
-    );
-    lantern.position.y = 18.2;
-    lhGroup.add(lantern);
-
-    const cap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.9, 2.1, 14)), lhRed);
-    cap.position.y = 20.4;
-    lhGroup.add(cap);
-
-    this.group.add(lhGroup);
-    rapier.addStaticBox({ x: lhX, y: lhY + 9, z: lhZ, hx: 3, hy: 10, hz: 3 });
-
-    // Dramatic Photorealistic Stratified Sandstone Sea Stack & Coastal Arch offshore
-    const cliffMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xd6c7b0,
-        map: textures.mountainRockMap,
-        bumpMap: textures.terrainDetailBump,
-        bumpScale: 0.35,
-        roughness: 0.93,
-      }),
-    );
-
-    const stackGroup = new THREE.Group();
-    stackGroup.position.set(716, 0, 10);
-
-    const mainRock = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(14, 21, 32, 9)),
-      cliffMat,
-    );
-    mainRock.position.set(0, 14, 0);
-    mainRock.scale.set(1.45, 1, 0.95);
-    mainRock.castShadow = true;
-    mainRock.receiveShadow = true;
-    stackGroup.add(mainRock);
-
-    const rockShoulder = new THREE.Mesh(
-      this.trackGeo(new THREE.DodecahedronGeometry(13, 1)),
-      cliffMat,
-    );
-    rockShoulder.position.set(19, 8, -5);
-    rockShoulder.scale.set(1.2, 0.85, 1.0);
-    stackGroup.add(rockShoulder);
-
-    // Seaward coastal arch bridge rock
-    const archSpan = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(28, 8, 12)),
-      cliffMat,
-    );
-    archSpan.position.set(34, 18, -6);
-    stackGroup.add(archSpan);
-
-    const archPillar = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(6, 9, 22, 8)),
-      cliffMat,
-    );
-    archPillar.position.set(44, 10, -6);
-    stackGroup.add(archPillar);
-
-    this.group.add(stackGroup);
-
-    // Stone Scenic Belvedere Balustrade overlooking the sea at Cap Ivi
-    const overlookPad = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(12, 13.5, 1.8, 18)),
-      stoneMat,
-    );
-    overlookPad.position.set(682, terrain.getHeight(682, -18) - 0.7, -18);
-    overlookPad.receiveShadow = true;
-    this.group.add(overlookPad);
-  }
-
-  // --- 7. Instanced Coastal Guardrails & European Road Signs ---
+  // --- 6. Instanced Coastal Guardrails & European Road Signs ---
   private buildRoadsideGuardrailsAndSigns(roadNetwork: RoadNetwork): void {
     const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.95, 0.14));
     const railGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.28, 3.6));
@@ -875,16 +751,16 @@ export class WorldObjects {
 
       // Avoid Tigditt village, Corniche Salamandre, Plage Sablettes + both Roundabouts, NAFTAL stations,
       // AND STRICTLY ZERO TREES in the entire extended Route Côtière Salamandre–Sablettes grass meadow ("pas des arbres")!
-      if (Math.hypot(x - 538, z - 48) < 68) continue;
-      if (x > -180 && x < 108 && z > 205 && z < 315) continue;
+      if (Math.hypot(x - 538, z - 48) < 82) continue;
+      if (x > -200 && x < 118 && z > 175 && z < 320) continue;
       if (x > 96 && x < 626 && z > 136 && z < 335) continue;
-      if (x > 576 && z > -122 && z < 235) continue;
-      if (Math.hypot(x - 132, z - 224) < 38) continue;
-      if (Math.hypot(x + 242, z + 31) < 38) continue;
-      if (Math.hypot(x - 568, z + 114) < 24) continue;
+      if (x > 570 && z > -155 && z < 245) continue;
+      if (Math.hypot(x - 132, z - 224) < 40) continue;
+      if (Math.hypot(x + 242, z + 31) < 40) continue;
+      if (Math.hypot(x - 568, z + 114) < 26) continue;
 
       const road = roadNetwork.queryRoad(x, z);
-      if (road.distance < road.halfWidth + 3.4) continue;
+      if (road.distance < road.halfWidth + 5.8) continue;
 
       const h = terrain.getHeight(x, z);
       if (h < 2.8) continue;
