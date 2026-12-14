@@ -53,7 +53,8 @@ const INITIAL_TELEMETRY: TelemetryData = {
   fps: 60,
 };
 
-const TIME_CYCLE_STOPS = [6.4, 12.5, 16.75, 18.4, 22.5];
+const SUNSET_MODE_HOUR = 17.88;
+const TIME_CYCLE_STOPS = [6.35, 12.5, 16.4, SUNSET_MODE_HOUR, 22.5];
 const WEATHER_CYCLE: WeatherType[] = ['clear', 'overcast', 'rain'];
 
 export default function App() {
@@ -137,6 +138,31 @@ export default function App() {
     showNotification(`Time of Day: ${labels[nextIdx]}`);
   }, [settings, handleSettingsChange, showNotification]);
 
+  const handleToggleSunsetMode = useCallback(() => {
+    const isCurrentlySunset =
+      settings.timeOfDay >= 17.3 &&
+      settings.timeOfDay <= 18.15 &&
+      settings.weather === 'clear';
+    if (isCurrentlySunset) {
+      const next: GameSettings = {
+        ...settings,
+        timeOfDay: 16.4,
+        autoTimeCycle: false,
+      };
+      handleSettingsChange(next);
+      showNotification('Golden Hour · Clear Mediterranean Sky');
+    } else {
+      const next: GameSettings = {
+        ...settings,
+        timeOfDay: SUNSET_MODE_HOUR,
+        weather: 'clear',
+        autoTimeCycle: false,
+      };
+      handleSettingsChange(next);
+      showNotification('Sunset Mode · Mostaganem Golden Horizon');
+    }
+  }, [settings, handleSettingsChange, showNotification]);
+
   const handleTouchControl = useCallback((partial: Partial<ControlInput>) => {
     engineRef.current?.setTouchControl(partial);
   }, []);
@@ -192,6 +218,7 @@ export default function App() {
           onOpenPause={() => engineRef.current?.setGameMode('paused')}
           onCycleWeather={handleCycleWeather}
           onCycleTime={handleCycleTime}
+          onToggleSunset={handleToggleSunsetMode}
           onInteract={() => engineRef.current?.handleInteract()}
           onResetBike={() => engineRef.current?.resetBikeToNearestRoad()}
         />

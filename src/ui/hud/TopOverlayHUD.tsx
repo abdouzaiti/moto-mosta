@@ -7,6 +7,7 @@ import {
   Moon,
   RotateCcw,
   Sun,
+  Sunset,
   Wrench,
 } from 'lucide-react';
 import type { GameMode, TelemetryData, WeatherType } from '../../config/types';
@@ -20,6 +21,7 @@ interface TopOverlayHUDProps {
   onOpenPause: () => void;
   onCycleWeather: () => void;
   onCycleTime: () => void;
+  onToggleSunset: () => void;
   onInteract: () => void;
   onResetBike: () => void;
 }
@@ -45,10 +47,12 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
   onOpenPause,
   onCycleWeather,
   onCycleTime,
+  onToggleSunset,
   onInteract,
   onResetBike,
 }) => {
-  const isNight = telemetry.timeOfDay < 6 || telemetry.timeOfDay >= 20;
+  const isNight = telemetry.timeOfDay < 6 || telemetry.timeOfDay >= 19.5;
+  const isSunset = telemetry.timeOfDay >= 17.25 && telemetry.timeOfDay <= 18.2;
 
   return (
     <>
@@ -65,7 +69,7 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
           </span>
           <span className="text-white/25 text-xs hidden sm:inline">·</span>
           <span className="text-xs text-slate-300 capitalize hidden sm:inline whitespace-nowrap">
-            {telemetry.weather}
+            {isSunset && telemetry.weather === 'clear' ? 'Sunset' : telemetry.weather}
           </span>
         </div>
 
@@ -96,12 +100,32 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
 
             <button
               type="button"
+              onClick={onToggleSunset}
+              title="Toggle Sunset Mode"
+              className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                isSunset && telemetry.weather === 'clear'
+                  ? 'bg-gradient-to-r from-orange-500/30 to-rose-500/30 border-orange-400/75 text-amber-100'
+                  : 'bg-[#080c14]/75 hover:bg-[#131c2b] border-white/12 text-slate-100'
+              }`}
+            >
+              <Sunset
+                className={`w-4 h-4 ${
+                  isSunset && telemetry.weather === 'clear' ? 'text-orange-300' : 'text-orange-400'
+                }`}
+              />
+              <span className="hidden sm:inline">Sunset</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onCycleTime}
               title="Cycle Time of Day"
               className="h-9 w-9 rounded-lg bg-[#080c14]/75 hover:bg-[#131c2b] border border-white/12 flex items-center justify-center transition-colors cursor-pointer"
             >
               {isNight ? (
                 <Moon className="w-4 h-4 text-indigo-300" />
+              ) : isSunset ? (
+                <Sunset className="w-4 h-4 text-orange-400" />
               ) : (
                 <Sun className="w-4 h-4 text-amber-300" />
               )}

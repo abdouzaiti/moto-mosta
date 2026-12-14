@@ -216,12 +216,18 @@ export class GameEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    // Event listeners (resize, WebGL context loss, garage pointer orbit)
+    // Event listeners (resize, WebGL context loss, universal 360° free-look drag & zoom)
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.cursor = 'grab';
     window.addEventListener('resize', this.handleResize);
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
+    this.renderer.domElement.addEventListener('dblclick', this.handleDoubleClick);
+    this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
 
     // Start frame loop
     this.lastTimestamp = performance.now();
@@ -360,19 +366,39 @@ export class GameEngine {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
-    if (this.gameMode === 'garage') {
-      this.cameraController.onPointerDown(e.clientX, e.clientY);
-    }
+    if (this.gameMode === 'paused') return;
+    // Allow left-click, right-click, or touch drag anywhere on the 3D viewport
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    this.cameraController.onPointerDown(e.pointerId, e.clientX, e.clientY);
+    this.renderer.domElement.style.cursor = 'grabbing';
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (this.gameMode === 'garage') {
-      this.cameraController.onPointerMove(e.clientX, e.clientY);
+    if (this.gameMode === 'paused') return;
+    this.cameraController.onPointerMove(e.pointerId, e.clientX, e.clientY, this.gameMode);
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    this.cameraController.onPointerUp(e.pointerId);
+    if (!this.cameraController.dragging) {
+      this.renderer.domElement.style.cursor = 'grab';
     }
   };
 
-  private handlePointerUp = (): void => {
-    this.cameraController.onPointerUp();
+  private handleWheel = (e: WheelEvent): void => {
+    if (this.gameMode === 'paused') return;
+    e.preventDefault();
+    this.cameraController.onWheel(e.deltaY, this.gameMode);
+  };
+
+  private handleDoubleClick = (): void => {
+    if (this.gameMode === 'riding' || this.gameMode === 'vista') {
+      this.cameraController.resetFreeLook();
+    }
+  };
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
   };
 
   private afterDraw(cb: () => void): void {
@@ -466,6 +492,7 @@ export class GameEngine {
     this.terrain.update({
       elapsedTime: this.elapsedTime,
       sunElevation: this.atmosphere.sunElevation,
+      sunsetFactor: this.atmosphere.sunsetFactor,
       sunDir: this.atmosphere.sunDir,
       sunColor: this.atmosphere.cSun,
       skyZenith: this.atmosphere.cZenith,
@@ -487,9 +514,8 @@ export class GameEngine {
     );
     this.terrain.setRoadWetness(this.weatherSystem.wetness);
 
-    // Update 3D Motorcycle & Rider meshes
-    const headlightsOn = this.atmosphere.nightFactor > 0.35 || s.isInTunnel || this.settings.weather === 'rain';
-    this.bikeRig.updateFromPhysics(s, headlightsOn);
+    // Update 3D Motorcycle & Rider meshes (motorcycle headlight turned off)
+    this.bikeRig.updateFromPhysics(s, false);
     this.riderRig.updateFromPhysics(s);
     this.bikeRig.root.updateMatrixWorld(true);
 
@@ -564,8 +590,12 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
+    this.renderer.domElement.removeEventListener('dblclick', this.handleDoubleClick);
+    this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
 
     this.inputManager.detach();
     this.audioEngine.dispose();

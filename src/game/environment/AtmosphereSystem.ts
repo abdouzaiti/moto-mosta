@@ -5,16 +5,25 @@ import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 
 const _dayZenith = new THREE.Color(0x134da6);
 const _goldenZenith = new THREE.Color(0x21447d);
+const _sunsetZenith = new THREE.Color(0x1d3448); // Deep smoky Mediterranean steel-blue zenith
 const _nightZenith = new THREE.Color(0x040916);
+
+const _dayMidSky = new THREE.Color(0x4c90d8);
+const _sunsetMidSky = new THREE.Color(0x3a5f78); // Cool cerulean-slate twilight sky gaps between fire clouds
+const _nightMidSky = new THREE.Color(0x0b152a);
 
 const _dayHorizon = new THREE.Color(0xa6d2f0);
 const _goldenHorizon = new THREE.Color(0xf79b52);
+const _sunsetHorizon = new THREE.Color(0xd64818); // Deep fiery scarlet-tangerine sunset horizon
 const _nightHorizon = new THREE.Color(0x0f1a30);
 
 const _stormColor = new THREE.Color();
-const _sunWarm = new THREE.Color(0xff8c3a);
+const _sunWarm = new THREE.Color(0xff9642);
+const _sunSunset = new THREE.Color(0xff5e1a); // Blazing molten sunset fire
+const _sunsetFog = new THREE.Color(0x382830); // Crisp dark twilight bronze-plum horizon fog (no milky haze!)
 const _moonBlue = new THREE.Color(0x7ca8e0);
 const _groundDay = new THREE.Color(0x745d42);
+const _groundSunset = new THREE.Color(0x1f191c); // Moody dark dusk silhouettes on ground & buildings
 const _camForward = new THREE.Vector3();
 
 export class AtmosphereSystem {
@@ -23,14 +32,16 @@ export class AtmosphereSystem {
   public readonly skyMesh: THREE.Mesh;
   public readonly fog: THREE.FogExp2;
 
-  public readonly sunDir = new THREE.Vector3(0.5, 0.4, -0.7).normalize();
+  public readonly sunDir = new THREE.Vector3(0.5, 0.35, 0.8).normalize();
   public readonly cZenith = new THREE.Color();
+  public readonly cMidSky = new THREE.Color();
   public readonly cHorizon = new THREE.Color();
   public readonly cSun = new THREE.Color();
   public readonly cFog = new THREE.Color();
 
   public sunElevation = 0.35;
   public nightFactor = 0;
+  public sunsetFactor = 0;
 
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly skyGeo: THREE.SphereGeometry;
@@ -63,8 +74,8 @@ export class AtmosphereSystem {
     this.hemiLight = new THREE.HemisphereLight(0x88c4ff, 0x745d42, 0.9);
     scene.add(this.hemiLight);
 
-    // GTA 5 / GTA 6 Atmospheric Sky Dome: Rayleigh + Mie Scattering, Volumetric-Look Lit Cumulus Clouds, God-Ray Sun Corona & Stars
-    this.skyGeo = new THREE.SphereGeometry(1750, 36, 24);
+    // Photo-real Atmospheric Sky Dome: Rayleigh + Mie Scattering, Sweeping Wind-Streaked Sunset Ribbons, Fire-Underlit Stratocumulus & Stars
+    this.skyGeo = new THREE.SphereGeometry(1750, 40, 28);
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -72,12 +83,14 @@ export class AtmosphereSystem {
       toneMapped: true,
       uniforms: {
         uZenithColor: { value: new THREE.Color(0x134da6) },
+        uMidSkyColor: { value: new THREE.Color(0x4c90d8) },
         uHorizonColor: { value: new THREE.Color(0xf7b26a) },
-        uSunDir: { value: new THREE.Vector3(0.5, 0.35, -0.7).normalize() },
+        uSunDir: { value: new THREE.Vector3(0.5, 0.35, 0.8).normalize() },
         uSunColor: { value: new THREE.Color(0xffe7b8) },
         uCloudCover: { value: 0.36 },
         uNightFactor: { value: 0.0 },
         uGoldenFactor: { value: 0.4 },
+        uSunsetFactor: { value: 0.0 },
         uTime: { value: 0.0 },
       },
       vertexShader: `
@@ -90,12 +103,14 @@ export class AtmosphereSystem {
       `,
       fragmentShader: `
         uniform vec3 uZenithColor;
+        uniform vec3 uMidSkyColor;
         uniform vec3 uHorizonColor;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform float uCloudCover;
         uniform float uNightFactor;
         uniform float uGoldenFactor;
+        uniform float uSunsetFactor;
         uniform float uTime;
         varying vec3 vWorldDir;
 
@@ -130,79 +145,135 @@ export class AtmosphereSystem {
           vec3 dir = normalize(vWorldDir);
           vec3 sunDir = normalize(uSunDir);
           float h = clamp(dir.y, 0.0, 1.0);
-
-          // 1. Rayleigh atmospheric sky gradient with rich mid-sky azure band
-          float horizonCurve = pow(1.0 - h, 2.65);
-          float lowGlow = pow(1.0 - h, 7.5);
-          vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
-
-          // Warm golden-rose horizon haze belt (signature GTA 5 / GTA 6 coastal atmosphere)
           float sunDot = max(dot(dir, sunDir), 0.0);
-          float horizonSunScatter = pow(sunDot, 2.8) * lowGlow * (0.45 + uGoldenFactor * 0.65) * (1.0 - uNightFactor);
+          // Horizontal directional alignment toward the sunset azimuth (spans wide along horizon)
+          vec2 dirXZ = normalize(dir.xz + vec2(1e-5));
+          vec2 sunXZ = normalize(sunDir.xz + vec2(1e-5));
+          float azDot = clamp(dot(dirXZ, sunXZ), -1.0, 1.0);
+          float sunSide = clamp(azDot * 0.5 + 0.5, 0.0, 1.0);
+          float dayVis = 1.0 - uNightFactor;
+
+          // 1. Base Sky Dome: daytime Rayleigh vs. Mostaganem dramatic steel-blue & blazing scarlet-gold sunset
+          float lowerMix = smoothstep(0.0, mix(0.24, 0.19, uSunsetFactor), h);
+          float upperMix = smoothstep(0.16, 0.78, h);
+
+          // At sunset, the horizon away from the sun is smoky dusk slate-coral, while the sun side burns scarlet-orange
+          vec3 antiSunHorizon = mix(uHorizonColor, vec3(0.32, 0.34, 0.42), uSunsetFactor * 0.78);
+          vec3 sunSideHorizon = mix(uHorizonColor, vec3(0.95, 0.27, 0.07), uSunsetFactor * 0.85);
+          vec3 localHorizon = mix(antiSunHorizon, sunSideHorizon, pow(sunSide, 1.45));
+
+          vec3 sky = mix(localHorizon, uMidSkyColor, lowerMix);
+          sky = mix(sky, uZenithColor, upperMix);
+
+          // Intense fiery horizon glow band hugging the sea horizon (blazing molten gold core -> scarlet-orange wings)
+          float lowBand = exp(-h * 11.5);
+          float tightBand = exp(-h * 26.0);
+          float scarletSpread = pow(sunSide, 2.2) * lowBand * uSunsetFactor * dayVis;
+          float moltenGoldCore = pow(max(azDot, 0.0), 7.0) * tightBand * uSunsetFactor * dayVis;
+          sky += vec3(1.0, 0.28, 0.04) * scarletSpread * 0.95;
+          sky += vec3(1.0, 0.84, 0.24) * moltenGoldCore * 1.45;
+
+          // Daytime / golden-hour forward Mie glow
+          float lowGlow = pow(1.0 - h, 6.2);
+          float horizonSunScatter = pow(sunDot, 2.4) * lowGlow * (0.42 + uGoldenFactor * 0.55) * (1.0 - uSunsetFactor * 0.65) * dayVis;
           sky += uSunColor * horizonSunScatter;
 
-          // 2. Intense Mie forward scattering, volumetric sun corona & subtle radial god-ray streaks
-          float dayVis = 1.0 - uNightFactor;
-          float wideGlow = pow(sunDot, 5.0) * 0.34 * dayVis;
-          float midHalo = pow(sunDot, 36.0) * 0.72 * dayVis;
-          float innerCorona = pow(sunDot, 260.0) * 1.95 * dayVis;
-          float sunDisc = smoothstep(0.9986, 0.99945, sunDot) * 3.8 * dayVis;
+          // 2. Solar Core & Horizon-Kissing Blazing Slit
+          float wideGlow = pow(sunDot, 5.0) * (0.30 + uSunsetFactor * 0.26) * dayVis;
+          float midHalo = pow(sunDot, 34.0) * (0.68 + uSunsetFactor * 0.55) * dayVis;
+          float innerCorona = pow(sunDot, 220.0) * (1.85 + uSunsetFactor * 1.15) * dayVis;
+          float discEdge = mix(0.9986, 0.9982, uSunsetFactor);
+          float sunDisc = smoothstep(discEdge, discEdge + 0.00075, sunDot) * (3.6 + uSunsetFactor * 1.2) * dayVis;
 
-          // Subtle crepuscular sunbeams radiating around the sun
           vec3 rightAxis = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir));
           vec3 upAxis = cross(sunDir, rightAxis);
           float ang = atan(dot(dir, upAxis), dot(dir, rightAxis));
           float rayNoise = 0.55 + 0.45 * sin(ang * 9.0 + uTime * 0.08) * cos(ang * 5.0 - uTime * 0.05);
-          float sunBeams = pow(sunDot, 14.0) * rayNoise * 0.24 * dayVis * (1.0 - uCloudCover * 0.45);
+          float sunBeams = pow(sunDot, 14.0) * rayNoise * 0.20 * dayVis * (1.0 - uCloudCover * 0.45);
 
-          sky += uSunColor * (wideGlow + midHalo + sunBeams) + vec3(1.0, 0.98, 0.92) * (innerCorona + sunDisc);
+          vec3 coreTint = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.94, 0.62), uSunsetFactor * 0.85);
+          sky += uSunColor * (wideGlow + midHalo + sunBeams) + coreTint * (innerCorona + sunDisc);
 
-          // 3. Multi-layered Volumetric-Look Sunlit Cumulus + High Cirrus Clouds
-          if (dir.y > 0.015) {
-            // Perspective-projected dome UV with gentle Mediterranean trade-wind drift
-            vec2 cloudBaseUv = dir.xz / (dir.y + 0.22);
-            vec2 drift = vec2(uTime * 0.0075, uTime * 0.0038);
-            vec2 uv = cloudBaseUv * 1.15 + drift;
+          // 3. Dramatic Multi-Layer Mediterranean Clouds:
+          //    Layer A: Sweeping diagonal wind-streaked cirrus/altostratus ribbons (Photo 1 & Photo 2)
+          //    Layer B: Broken dramatic stratocumulus banks with dark charcoal tops & fiery burnt-orange undersides (Video)
+          if (dir.y > 0.006) {
+            vec2 cloudBaseUv = dir.xz / (dir.y + 0.16);
+            vec2 drift = vec2(uTime * 0.0065, uTime * 0.0032);
 
-            // Domain-warped FBM for billowy realistic cumulus silhouettes
-            vec2 warp = vec2(fbm(uv * 0.65 + vec2(3.1, 1.4)), fbm(uv * 0.65 + vec2(7.8, 5.2)));
-            float density = fbm(uv + warp * 0.38);
-
-            // High wispy cirrus layer
-            float cirrus = fbm(cloudBaseUv * 2.4 + drift * 1.6 + vec2(12.0, 4.0));
-            float cirrusMask = smoothstep(0.62, 0.84, cirrus) * 0.32 * smoothstep(0.05, 0.35, dir.y);
-
-            float threshold = 0.66 - uCloudCover * 0.36;
-            float cloudMask = smoothstep(threshold, threshold + 0.24, density);
-            cloudMask = clamp(cloudMask + cirrusMask * (1.0 - cloudMask * 0.6), 0.0, 1.0);
-            cloudMask *= smoothstep(0.015, 0.19, dir.y);
-
-            // Directional self-shadowing: sample cloud density slightly toward the sun
-            vec2 sunStep = sunDir.xz * 0.14;
-            float sunDensity = fbm(uv + warp * 0.38 + sunStep);
-            float litFactor = clamp(1.0 - (sunDensity - density) * 3.2, 0.15, 1.0);
-
-            // Silver-gold Mie lining on cloud rims near the sun
-            float silverLining = pow(sunDot, 9.0) * smoothstep(0.0, 0.55, 1.0 - cloudMask) * 1.35 * dayVis;
-
-            vec3 cloudBright = mix(vec3(0.98, 0.98, 1.0), uSunColor * 1.12, 0.28 + uGoldenFactor * 0.52);
-            vec3 cloudShadow = mix(
-              mix(vec3(0.46, 0.56, 0.68), uHorizonColor * 0.62, uGoldenFactor * 0.7),
-              vec3(0.08, 0.11, 0.18),
-              uNightFactor
+            // --- Layer A: Sweeping Diagonal Wind-Streaked High Cloud Ribbons ---
+            mat2 streakRot = mat2(0.84, -0.54, 0.54, 0.84);
+            vec2 streakUv = streakRot * (cloudBaseUv * 0.95) + drift * 1.1;
+            // Stretch strongly along the wind axis for long painterly sunset cloud ribbons
+            vec2 stretchedUv = vec2(streakUv.x * 0.36, streakUv.y * 2.15);
+            vec2 streakWarp = vec2(
+              fbm(stretchedUv * 0.7 + vec2(2.3, 6.1)),
+              fbm(stretchedUv * 0.7 + vec2(8.4, 1.9))
             );
+            float streakVal = fbm(stretchedUv + streakWarp * 0.42);
+            float streakMask = smoothstep(0.44 - uSunsetFactor * 0.07, 0.76, streakVal);
+            streakMask *= smoothstep(0.006, 0.09, dir.y) * (0.28 + uSunsetFactor * 0.52);
 
-            vec3 cloudCol = mix(cloudShadow, cloudBright, litFactor * (1.0 - uNightFactor * 0.82) * (1.0 - uCloudCover * 0.28));
-            cloudCol += uSunColor * silverLining;
+            // Sunset ribbon lighting: blazing yellow-gold near sun, fiery crimson-orange mid-low, smoky mauve-slate high
+            float nearSunLow = pow(sunSide, 2.2) * exp(-h * 5.2);
+            float midSunGlow = pow(sunSide, 1.5) * exp(-h * 2.4);
+            vec3 ribbonDark = mix(vec3(0.45, 0.52, 0.62), vec3(0.24, 0.22, 0.28), uSunsetFactor);
+            vec3 ribbonWarm = mix(vec3(0.98, 0.95, 0.92), vec3(0.98, 0.42, 0.16), uSunsetFactor);
+            vec3 ribbonGold = vec3(1.0, 0.82, 0.34);
+            vec3 ribbonAntiSun = vec3(0.88, 0.56, 0.48); // Pastel peach-pink ribbons on opposite sky (Video)
 
-            // Blend distant clouds softly into horizon atmospheric haze
-            float horizonFade = smoothstep(0.02, 0.26, dir.y);
-            cloudCol = mix(uHorizonColor, cloudCol, 0.35 + 0.65 * horizonFade);
+            vec3 streakCol = mix(ribbonDark, ribbonAntiSun, (1.0 - sunSide) * exp(-h * 2.8) * uSunsetFactor * 0.65);
+            streakCol = mix(streakCol, ribbonWarm, clamp(midSunGlow * 1.15, 0.0, 1.0) * (0.4 + 0.6 * uSunsetFactor));
+            streakCol = mix(streakCol, ribbonGold, clamp(nearSunLow * 1.35 * (1.0 - streakVal * 0.45), 0.0, 1.0) * uSunsetFactor);
+            streakCol = mix(streakCol, vec3(0.08, 0.11, 0.18), uNightFactor);
 
-            sky = mix(sky, cloudCol, cloudMask * 0.86);
+            sky = mix(sky, streakCol, clamp(streakMask * 0.82, 0.0, 0.9));
+
+            // --- Layer B: Dramatic Broken 3D Stratocumulus Fire-Clouds ---
+            vec2 cumUv = cloudBaseUv * 1.05 + drift * 0.85;
+            vec2 warp = vec2(fbm(cumUv * 0.62 + vec2(3.1, 1.4)), fbm(cumUv * 0.62 + vec2(7.8, 5.2)));
+            float density = fbm(cumUv + warp * 0.44);
+
+            float threshold = 0.65 - uCloudCover * 0.34 - uSunsetFactor * 0.04;
+            float cloudMask = smoothstep(threshold, threshold + 0.21, density);
+            cloudMask *= smoothstep(0.012, 0.14, dir.y);
+
+            // Sample density toward sun AND toward horizon to separate glowing undersides from dark heavy tops
+            vec2 sunStep = sunDir.xz * 0.13;
+            float sunDensity = fbm(cumUv + warp * 0.44 + sunStep);
+            float edgeThin = clamp(1.0 - smoothstep(threshold, threshold + 0.30, density), 0.0, 1.0);
+            float litFactor = clamp(1.0 - (sunDensity - density) * 3.4, 0.08, 1.0);
+
+            // Daytime cloud colors
+            vec3 dayBright = mix(vec3(0.98, 0.98, 1.0), uSunColor * 1.1, 0.26 + uGoldenFactor * 0.48);
+            vec3 dayShadow = mix(vec3(0.46, 0.56, 0.68), uHorizonColor * 0.62, uGoldenFactor * 0.65);
+            vec3 dayCloudCol = mix(dayShadow, dayBright, litFactor * (1.0 - uCloudCover * 0.24));
+
+            // Photo-real Mostaganem sunset fire-clouds (dark charcoal-slate bellies + blazing burnt-orange/scarlet fire undersides!)
+            vec3 sunsetCloudCore = mix(vec3(0.17, 0.18, 0.23), vec3(0.28, 0.22, 0.27), sunSide * 0.6);
+            vec3 sunsetCloudMid = mix(vec3(0.84, 0.46, 0.38), vec3(0.96, 0.35, 0.11), pow(sunSide, 1.2));
+            vec3 sunsetCloudFire = mix(vec3(1.0, 0.58, 0.22), vec3(1.0, 0.84, 0.32), pow(max(azDot, 0.0), 4.0) * exp(-h * 4.5));
+
+            // Underside & sun-facing edge illumination: thin edges & lower altitudes catch blazing fire while thick centers stay dark slate!
+            float fireReach = clamp((0.35 + 0.65 * sunSide) * (0.48 + 0.52 * exp(-h * 2.2)), 0.0, 1.0);
+            float underLit = clamp((litFactor * 0.62 + edgeThin * 0.58) * fireReach, 0.0, 1.0);
+            vec3 sunsetCloudCol = mix(sunsetCloudCore, sunsetCloudMid, smoothstep(0.18, 0.68, underLit));
+            sunsetCloudCol = mix(sunsetCloudCol, sunsetCloudFire, smoothstep(0.58, 0.96, underLit) * (0.55 + 0.45 * sunSide));
+
+            // Subtle fiery silver-orange rim around sun disc
+            float rimFire = pow(sunDot, 7.0) * edgeThin * (1.25 + uSunsetFactor * 1.1) * dayVis;
+            vec3 cloudCol = mix(dayCloudCol, sunsetCloudCol, uSunsetFactor);
+            cloudCol = mix(cloudCol, vec3(0.08, 0.11, 0.18), uNightFactor);
+            cloudCol += mix(uSunColor, vec3(1.0, 0.68, 0.24), uSunsetFactor) * rimFire;
+
+            // Keep distant horizon clouds crisp & fiery instead of washed out
+            float horizonFade = smoothstep(0.015, 0.18, dir.y);
+            cloudCol = mix(localHorizon, cloudCol, 0.45 + 0.55 * horizonFade);
+
+            sky = mix(sky, cloudCol, cloudMask * mix(0.86, 0.92, uSunsetFactor));
           }
 
-          // 4. Crisp twinkling stars & subtle moonlight glow at night
+          // 4. Crisp twinkling stars at night
           if (uNightFactor > 0.12 && dir.y > 0.06) {
             vec2 starUv = floor(dir.xz / (dir.y + 0.14) * 185.0);
             float s = hash(starUv);
@@ -211,9 +282,10 @@ export class AtmosphereSystem {
             sky += vec3(0.86, 0.93, 1.0) * star * 1.1;
           }
 
-          // Smooth reflection color below horizon so water & edges never show harsh seam
+          // Smooth dark reflection below horizon so water horizon stays razor-crisp
           if (dir.y < 0.0) {
-            sky = mix(uHorizonColor, uZenithColor * 0.35, clamp(-dir.y * 2.5, 0.0, 1.0));
+            vec3 belowCol = mix(localHorizon, uZenithColor * 0.32, clamp(-dir.y * 2.8, 0.0, 1.0));
+            sky = mix(belowCol, vec3(0.11, 0.09, 0.11), uSunsetFactor * 0.45);
           }
 
           gl_FragColor = vec4(sky, 1.0);
@@ -296,11 +368,25 @@ export class AtmosphereSystem {
     const horiz = Math.cos(sunAngle);
     this.sunElevation = elev;
 
-    this.sunDir.set(horiz * 0.86, Math.max(-0.2, elev), -0.52).normalize();
+    // Orient solar arc over the Mediterranean Sea horizon (south-southeast at sunset)
+    // so Corniche Salamandre, Route Cotiere & Plage Sablettes enjoy blazing ocean sunsets
+    this.sunDir.set(-horiz * 0.54, Math.max(-0.22, elev), 0.84).normalize();
 
-    const dayFactor = smoothstep(-0.08, 0.30, elev);
-    const goldenFactor = clamp(1 - Math.abs(elev - 0.14) / 0.25, 0, 1);
-    const nightFactor = 1 - smoothstep(-0.14, 0.08, elev);
+    const dayFactor = smoothstep(-0.08, 0.28, elev);
+    const goldenFactor = clamp(1 - Math.abs(elev - 0.16) / 0.24, 0, 1);
+    const skyNightFactor = 1 - smoothstep(-0.14, 0.005, elev);
+    const sunsetWeatherScale = weather === 'clear' ? 1.0 : weather === 'overcast' ? 0.55 : 0.22;
+    // Peaks right as the sun kisses the Mediterranean sea horizon (~17:53, elev ≈ 0.032)
+    const sunsetFactor =
+      clamp(1 - Math.abs(elev - 0.032) / 0.145, 0, 1) * sunsetWeatherScale;
+    this.sunsetFactor = sunsetFactor;
+
+    // Coastal streetlights, Sablettes bench LEDs & fountain glow softly turn on during sunset twilight
+    const nightFactor = clamp(
+      1 - smoothstep(-0.10, 0.16, elev) + sunsetFactor * 0.22,
+      0,
+      1,
+    );
     this.nightFactor = nightFactor;
 
     const overcastDim = weather === 'rain' ? 0.5 : weather === 'overcast' ? 0.74 : 1.0;
@@ -308,11 +394,17 @@ export class AtmosphereSystem {
     this.cZenith
       .copy(_nightZenith)
       .lerp(_dayZenith, dayFactor)
-      .lerp(_goldenZenith, goldenFactor * 0.72);
+      .lerp(_goldenZenith, goldenFactor * 0.52)
+      .lerp(_sunsetZenith, sunsetFactor * 0.96);
+    this.cMidSky
+      .copy(_nightMidSky)
+      .lerp(_dayMidSky, dayFactor)
+      .lerp(_sunsetMidSky, sunsetFactor * 0.96);
     this.cHorizon
       .copy(_nightHorizon)
       .lerp(_dayHorizon, dayFactor)
-      .lerp(_goldenHorizon, goldenFactor * 0.94);
+      .lerp(_goldenHorizon, goldenFactor * 0.80)
+      .lerp(_sunsetHorizon, sunsetFactor * 0.96);
 
     if (weather !== 'clear') {
       _stormColor
@@ -320,18 +412,20 @@ export class AtmosphereSystem {
         .multiplyScalar(lerp(0.24, 1.0, dayFactor));
       const blend = weather === 'rain' ? 0.76 : 0.46;
       this.cZenith.lerp(_stormColor, blend);
+      this.cMidSky.lerp(_stormColor, blend * 0.9);
       this.cHorizon.lerp(_stormColor, blend * 0.84);
     }
 
-    // Sun & directional light color (warm golden-white daylight, fiery amber sunset, cool moonlit night)
+    // Sun & directional light color (warm daylight, molten fiery scarlet-orange sunset, cool moonlit night)
     this.cSun
       .setHex(0xfff5e4)
-      .lerp(_sunWarm, goldenFactor * 0.88)
-      .lerp(_moonBlue, nightFactor);
+      .lerp(_sunWarm, goldenFactor * 0.75)
+      .lerp(_sunSunset, sunsetFactor * 0.96)
+      .lerp(_moonBlue, skyNightFactor);
 
     // Move directional light to follow motorcycle so shadows stay crisp across whole open world
     const lightDist = 148;
-    const effectiveDirY = Math.max(0.22, Math.abs(this.sunDir.y));
+    const effectiveDirY = Math.max(0.16, Math.abs(this.sunDir.y));
     this.sunLight.position.set(
       focusX + this.sunDir.x * lightDist,
       focusY + effectiveDirY * lightDist,
@@ -340,34 +434,45 @@ export class AtmosphereSystem {
     this.sunLight.target.position.set(focusX, focusY, focusZ);
     this.sunLight.target.updateMatrixWorld();
 
+    // Moody dusk contrast: grazing fiery orange rim-light without washing out silhouettes (like Photo 1 & 2)
     this.sunLight.color.copy(this.cSun);
-    this.sunLight.intensity =
-      lerp(0.42, 3.1, dayFactor) * overcastDim * (1 + goldenFactor * 0.18);
+    const baseSunInt = lerp(0.45, 3.1, dayFactor) * overcastDim * (1 + goldenFactor * 0.16);
+    this.sunLight.intensity = lerp(baseSunInt, 1.45 * overcastDim, sunsetFactor * 0.88);
 
-    // Hemisphere sky/earth fill (rich warm/cool GTA lighting contrast)
-    this.cGroundHemi.setHex(0x1a202b).lerp(_groundDay, dayFactor);
-    this.hemiLight.color.copy(this.cHorizon);
+    // Hemisphere fill: cool steel-blue dusk sky + deep dark shadow ground so buildings & bike have dramatic sunset silhouette
+    this.cGroundHemi
+      .setHex(0x1a202b)
+      .lerp(_groundDay, dayFactor)
+      .lerp(_groundSunset, sunsetFactor * 0.92);
+    this.hemiLight.color.copy(this.cHorizon).lerp(this.cMidSky, sunsetFactor * 0.78);
     this.hemiLight.groundColor.copy(this.cGroundHemi);
-    this.hemiLight.intensity = lerp(0.32, 0.96, dayFactor) * lerp(0.8, 1.0, overcastDim);
+    const baseHemiInt = lerp(0.32, 0.96, dayFactor) * lerp(0.8, 1.0, overcastDim);
+    this.hemiLight.intensity = lerp(baseHemiInt, 0.46 * overcastDim, sunsetFactor * 0.85);
 
-    // Horizon-matched atmospheric fog (slightly cleaner clear-day visibility for distant mountains)
-    this.cFog.copy(this.cHorizon);
+    // Crisp dark twilight fog during sunset (eliminates milky orange haze so sea horizon & buildings stay razor sharp!)
+    this.cFog.copy(this.cHorizon).lerp(_sunsetFog, sunsetFactor * 0.92);
     this.fog.color.copy(this.cFog);
     scene.background = this.cFog;
-    const baseFog = weather === 'rain' ? 0.0028 : weather === 'overcast' ? 0.0018 : 0.00095;
+    const baseFog =
+      weather === 'rain'
+        ? 0.0028
+        : weather === 'overcast'
+          ? 0.0018
+          : lerp(0.00095, 0.00055, sunsetFactor);
     this.fog.density = baseFog * preset.fogDensityScale;
 
-    // Update GTA Sun Corona & Anamorphic Lens Flare sprites
+    // Update Solar Corona & Wide Horizon Anamorphic Flare (flattened & molten at sunset like Photo 1)
     const flareDist = 1350;
     const sunVis =
-      !isInTunnel && elev > -0.02
-        ? smoothstep(-0.02, 0.12, elev) * (weather === 'clear' ? 1.0 : weather === 'overcast' ? 0.35 : 0.05)
+      !isInTunnel && elev > -0.025
+        ? smoothstep(-0.025, 0.04, elev) *
+          (weather === 'clear' ? 1.0 : weather === 'overcast' ? 0.35 : 0.05)
         : 0;
 
     if (sunVis > 0.01) {
       camera.getWorldDirection(_camForward);
       const lookDot = clamp(_camForward.dot(this.sunDir), 0, 1);
-      const glareBoost = 0.42 + Math.pow(lookDot, 3.0) * 0.85;
+      const glareBoost = 0.42 + Math.pow(lookDot, 2.8) * (0.82 + sunsetFactor * 0.25);
 
       const sx = camera.position.x + this.sunDir.x * flareDist;
       const sy = camera.position.y + this.sunDir.y * flareDist;
@@ -376,16 +481,25 @@ export class AtmosphereSystem {
       this.sunCoronaSprite.visible = true;
       this.sunCoronaSprite.position.set(sx, sy, sz);
       this.sunCoronaMat.color.copy(this.cSun);
-      this.sunCoronaMat.opacity = clamp(sunVis * glareBoost * 0.72, 0, 0.88);
-      const coronaSize = lerp(340, 560, goldenFactor) * (0.85 + lookDot * 0.35);
-      this.sunCoronaSprite.scale.set(coronaSize, coronaSize, 1);
+      this.sunCoronaMat.opacity = clamp(
+        sunVis * glareBoost * lerp(0.70, 0.46, sunsetFactor),
+        0,
+        0.85,
+      );
+      const coronaW = lerp(340, 680, Math.max(goldenFactor, sunsetFactor)) * (0.88 + lookDot * 0.32);
+      const coronaH = coronaW * lerp(1.0, 0.46, sunsetFactor);
+      this.sunCoronaSprite.scale.set(coronaW, coronaH, 1);
 
-      this.sunStreakSprite.visible = lookDot > 0.35;
+      this.sunStreakSprite.visible = lookDot > 0.28;
       this.sunStreakSprite.position.set(sx, sy, sz);
       this.sunStreakMat.color.copy(this.cSun);
-      this.sunStreakMat.opacity = clamp(sunVis * Math.pow(lookDot, 4.5) * (0.62 + goldenFactor * 0.35), 0, 0.85);
-      const streakW = lerp(740, 1180, lookDot);
-      this.sunStreakSprite.scale.set(streakW, 130 + goldenFactor * 45, 1);
+      this.sunStreakMat.opacity = clamp(
+        sunVis * Math.pow(lookDot, 3.6) * (0.58 + goldenFactor * 0.22 + sunsetFactor * 0.34),
+        0,
+        0.88,
+      );
+      const streakW = lerp(820, 1420, lookDot);
+      this.sunStreakSprite.scale.set(streakW, 125 + goldenFactor * 35 + sunsetFactor * 40, 1);
     } else {
       this.sunCoronaSprite.visible = false;
       this.sunStreakSprite.visible = false;
@@ -393,13 +507,15 @@ export class AtmosphereSystem {
 
     // Push sky shader uniforms
     this.skyMaterial.uniforms.uZenithColor.value.copy(this.cZenith);
+    this.skyMaterial.uniforms.uMidSkyColor.value.copy(this.cMidSky);
     this.skyMaterial.uniforms.uHorizonColor.value.copy(this.cHorizon);
     this.skyMaterial.uniforms.uSunDir.value.copy(this.sunDir);
     this.skyMaterial.uniforms.uSunColor.value.copy(this.cSun);
     this.skyMaterial.uniforms.uCloudCover.value =
-      weather === 'rain' ? 0.92 : weather === 'overcast' ? 0.68 : 0.35;
-    this.skyMaterial.uniforms.uNightFactor.value = nightFactor;
+      weather === 'rain' ? 0.92 : weather === 'overcast' ? 0.68 : lerp(0.35, 0.48, sunsetFactor);
+    this.skyMaterial.uniforms.uNightFactor.value = skyNightFactor;
     this.skyMaterial.uniforms.uGoldenFactor.value = goldenFactor;
+    this.skyMaterial.uniforms.uSunsetFactor.value = sunsetFactor;
     this.skyMaterial.uniforms.uTime.value = elapsedTime;
   }
 

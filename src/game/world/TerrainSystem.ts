@@ -12,6 +12,7 @@ const TERRAIN_SEGMENTS = 360;
 export interface OceanEnvironmentParams {
   elapsedTime: number;
   sunElevation: number;
+  sunsetFactor: number;
   sunDir: THREE.Vector3;
   sunColor: THREE.Color;
   skyZenith: THREE.Color;
@@ -70,6 +71,7 @@ export class TerrainSystem {
         uFogColor: { value: new THREE.Color(0xa6d2f0) },
         uFogDensity: { value: 0.00095 },
         uDayFactor: { value: 1.0 },
+        uSunsetFactor: { value: 0.0 },
         uCoastMap: { value: this.coastHeightTex },
         uWorldSize: { value: WORLD_SIZE },
       },
@@ -143,6 +145,7 @@ export class TerrainSystem {
         uniform vec3 uFogColor;
         uniform float uFogDensity;
         uniform float uDayFactor;
+        uniform float uSunsetFactor;
         uniform sampler2D uCoastMap;
         uniform float uWorldSize;
 
@@ -209,36 +212,54 @@ export class TerrainSystem {
           float NdotV = max(dot(N, V), 0.0);
           float fresnel = 0.025 + 0.975 * pow(1.0 - NdotV, 4.6);
 
-          // Deep pelagic navy vs. crystal shallow GTA-6 Vice Beach turquoise water
+          // Deep pelagic navy vs. crystal shallow turquoise (shifts to moody dark twilight slate-bronze at sunset like Photo 1)
           vec3 deepCol = mix(vec3(0.012, 0.045, 0.095), vec3(0.018, 0.145, 0.255), uDayFactor);
           vec3 shallowCol = mix(vec3(0.025, 0.12, 0.16), vec3(0.045, 0.44, 0.49), uDayFactor);
+          vec3 sunsetDeep = vec3(0.032, 0.026, 0.036);
+          vec3 sunsetShallow = vec3(0.062, 0.046, 0.052);
+          deepCol = mix(deepCol, sunsetDeep, uSunsetFactor * 0.90);
+          shallowCol = mix(shallowCol, sunsetShallow, uSunsetFactor * 0.88);
           float shallowMask = 1.0 - smoothstep(0.0, 5.2, waterDepth);
           vec3 waterBody = mix(deepCol, shallowCol, shallowMask);
 
-          // Subsurface Scattering (SSS): glowing emerald-turquoise light passing through sunlit wave crests
+          // Subsurface Scattering (SSS): turquoise in daytime, suppressed during moody twilight sunset
           float sssView = pow(clamp(dot(V, -L + N * 0.48), 0.0, 1.0), 3.4);
           float sssCrest = smoothstep(0.28, 0.92, vCrest) * (0.4 + 0.6 * sssView);
-          vec3 sssColor = vec3(0.04, 0.56, 0.58) * (0.28 + 0.72 * uDayFactor);
+          vec3 sssColor = vec3(0.04, 0.56, 0.58) * (0.28 + 0.72 * uDayFactor) * (1.0 - uSunsetFactor * 0.88);
           waterBody += sssColor * sssCrest * (0.45 + 0.35 * shallowMask);
 
           // Sky reflection color matching live AtmosphereSystem sky gradient
           vec3 R = reflect(-V, N);
           float reflH = clamp(R.y, 0.0, 1.0);
-          vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(reflH, 0.65));
-          // Subtle cloud/sun warmth in water reflections
+          // At sunset, water away from the sun reflects dark smoky slate-bronze while facing the sun reflects blazing scarlet-copper
+          vec2 reflXZ = normalize(R.xz + vec2(1e-5));
+          vec2 sunXZ = normalize(L.xz + vec2(1e-5));
+          float reflAz = clamp(dot(reflXZ, sunXZ), 0.0, 1.0);
+          vec3 sunsetWaterHoriz = mix(vec3(0.11, 0.10, 0.13), vec3(0.76, 0.23, 0.08), pow(reflAz, 2.6));
+          vec3 effHorizon = mix(uSkyHorizon, sunsetWaterHoriz, uSunsetFactor * 0.92);
+          vec3 effZenith = mix(uSkyZenith, vec3(0.08, 0.09, 0.13), uSunsetFactor * 0.65);
+          vec3 skyRefl = mix(effHorizon, effZenith, pow(reflH, 0.65));
+
+          // Fiery copper-orange wave reflection trail dancing across the twilight ripples
           float reflSun = max(dot(R, L), 0.0);
-          skyRefl += uSunColor * pow(reflSun, 8.0) * 0.35 * uDayFactor;
+          float lowSunBoost = smoothstep(0.32, 0.015, L.y) * smoothstep(-0.04, 0.025, L.y);
+          skyRefl += mix(uSunColor, vec3(1.0, 0.36, 0.08), uSunsetFactor) * pow(reflSun, 7.5) * (0.35 + lowSunBoost * 0.95) * max(uDayFactor, lowSunBoost);
 
-          vec3 color = mix(waterBody, skyRefl, clamp(fresnel * 0.92, 0.0, 0.95));
+          vec3 color = mix(waterBody, skyRefl, clamp(fresnel * mix(0.92, 0.86, uSunsetFactor), 0.0, 0.95));
 
-          // Blazing GTA 5/6 Sun Glitter Specular Path across rolling waves & micro-ripples
+          // Blazing broken copper-crimson-gold sunset glitter trail across rolling waves & micro-ripples
           vec3 H = normalize(L + V);
           float NdotH = max(dot(N, H), 0.0);
-          float sunVis = smoothstep(-0.04, 0.12, L.y);
-          float specBroad = pow(NdotH, 48.0) * 0.42;
-          float specSharp = pow(NdotH, 460.0) * 4.4;
-          float specSparkle = pow(NdotH, 1200.0) * 8.5 * detailFade;
-          color += uSunColor * (specBroad + specSharp + specSparkle) * sunVis;
+          float sunVis = smoothstep(-0.04, 0.035, L.y);
+          float specTrail = pow(NdotH, 16.0) * 0.42 * uSunsetFactor;
+          float specPillar = pow(NdotH, 38.0) * (0.42 + uSunsetFactor * 0.72) * lowSunBoost;
+          float specBroad = pow(NdotH, 72.0) * (0.44 + lowSunBoost * 0.55);
+          float specSharp = pow(NdotH, 380.0) * (3.8 + lowSunBoost * 2.2);
+          float specSparkle = pow(NdotH, 1100.0) * 7.5 * detailFade;
+          vec3 sunsetGlintCol = mix(uSunColor, vec3(1.0, 0.42, 0.10), uSunsetFactor * 0.72);
+          vec3 sunsetCoreCol = mix(uSunColor, vec3(1.0, 0.78, 0.30), uSunsetFactor * 0.85);
+          color += sunsetGlintCol * (specTrail + specPillar + specBroad) * sunVis;
+          color += sunsetCoreCol * (specSharp + specSparkle) * sunVis;
 
           // Animated Breaking Shoreline Surf Foam + Open-Ocean Wind Whitecaps
           float foamNoise = valueNoise(vWorldPos.xz * 0.45 + vec2(uTime * 0.3, -uTime * 0.25)) * 0.65
@@ -250,11 +271,13 @@ export class TerrainSystem {
           float totalFoam = clamp(max(shoreFoam * 0.88, edgeFoam) + whitecap, 0.0, 1.0);
 
           vec3 foamCol = mix(vec3(0.42, 0.52, 0.64), vec3(0.95, 0.97, 0.99), uDayFactor);
-          foamCol = mix(foamCol, uSunColor * 1.05, 0.22 * sunVis);
-          color = mix(color, foamCol, totalFoam * 0.86);
+          foamCol = mix(foamCol, vec3(0.48, 0.30, 0.26), uSunsetFactor * 0.78);
+          foamCol = mix(foamCol, uSunColor * 1.02, 0.22 * sunVis);
+          color = mix(color, foamCol, totalFoam * mix(0.86, 0.65, uSunsetFactor));
 
-          // Seamless Horizon Exponential Fog matching scene.fog
-          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+          // Seamless Horizon Exponential Fog matching scene.fog (reduced over ocean at sunset for crisp sea horizon line)
+          float effFogDensity = uFogDensity * mix(1.0, 0.58, uSunsetFactor);
+          float fogFactor = 1.0 - exp(-effFogDensity * effFogDensity * dist * dist);
           color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
           // Soft shallow shore alpha feather so water meets beach sand naturally
@@ -998,6 +1021,7 @@ export class TerrainSystem {
     u.uFogColor.value.copy(env.fogColor);
     u.uFogDensity.value = env.fogDensity;
     u.uDayFactor.value = smoothstep(-0.08, 0.32, env.sunElevation);
+    u.uSunsetFactor.value = env.sunsetFactor;
   }
 
   public dispose(): void {

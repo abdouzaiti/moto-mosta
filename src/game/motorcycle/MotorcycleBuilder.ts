@@ -194,18 +194,19 @@ export function buildMotorcycleRig(
 
   const headlightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0x242b36,
       emissive: 0xfff5e0,
-      emissiveIntensity: 1.4,
-      roughness: 0.1,
+      emissiveIntensity: 0,
+      metalness: 0.7,
+      roughness: 0.12,
     }),
   );
 
   const brakeLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xff2222,
+      color: 0x7a1414,
       emissive: 0xff1515,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.15,
       roughness: 0.2,
     }),
   );
@@ -874,13 +875,14 @@ export function buildMotorcycleRig(
     frontWheelGroup.rotation.x = state.wheelSpinRad;
     rearWheelGroup.rotation.x = state.wheelSpinRad;
 
-    // Brake light glow intensity
-    brakeLightMat.emissiveIntensity = state.brakeApplied > 0.08 ? 4.2 : isNightOrTunnel ? 1.5 : 0.75;
+    // Brake light glow intensity (subtle when cruising, bright only when braking)
+    brakeLightMat.emissiveIntensity = state.brakeApplied > 0.08 ? 2.8 : 0.15;
 
-    // Headlight beam activation at dusk/night or inside tunnel
-    headlightMat.emissiveIntensity = isNightOrTunnel ? 3.5 : 1.3;
-    headlightSpot.intensity = isNightOrTunnel ? 18 : 0;
-    beamMat.opacity = isNightOrTunnel ? 0.11 : 0;
+    // Motorcycle headlight kept turned off (clean dusk silhouette, no white beam cone)
+    headlightMat.emissiveIntensity = isNightOrTunnel ? 0.6 : 0;
+    headlightSpot.intensity = 0;
+    beamMat.opacity = 0;
+    headlightBeamMesh.visible = false;
 
     // Throttle TFT canvas redraw (~15 Hz) to keep CPU lean
     tftTimer += 1;

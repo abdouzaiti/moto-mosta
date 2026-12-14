@@ -10,11 +10,11 @@ interface SettingsPanelProps {
 
 const PRESET_ORDER: GraphicsPresetId[] = ['ultra', 'high', 'medium', 'low'];
 
-const TIME_PRESETS: { label: string; hour: number }[] = [
-  { label: 'Dawn', hour: 6.3 },
+const TIME_PRESETS: { label: string; hour: number; isSunsetMode?: boolean }[] = [
+  { label: 'Dawn', hour: 6.35 },
   { label: 'Noon', hour: 12.5 },
-  { label: 'Golden Hour', hour: 16.8 },
-  { label: 'Sunset', hour: 18.4 },
+  { label: 'Golden Hour', hour: 16.4 },
+  { label: 'Sunset Mode', hour: 17.88, isSunsetMode: true },
   { label: 'Night', hour: 22.5 },
 ];
 
@@ -100,16 +100,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onChange
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {TIME_PRESETS.map((tp) => (
-            <button
-              key={tp.label}
-              type="button"
-              onClick={() => onChange({ ...settings, timeOfDay: tp.hour })}
-              className="px-2.5 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-slate-200 cursor-pointer"
-            >
-              {tp.label}
-            </button>
-          ))}
+          {TIME_PRESETS.map((tp) => {
+            const active = Math.abs(settings.timeOfDay - tp.hour) < 0.35;
+            return (
+              <button
+                key={tp.label}
+                type="button"
+                onClick={() =>
+                  onChange(
+                    tp.isSunsetMode
+                      ? {
+                          ...settings,
+                          timeOfDay: tp.hour,
+                          weather: 'clear',
+                          autoTimeCycle: false,
+                        }
+                      : { ...settings, timeOfDay: tp.hour },
+                  )
+                }
+                className={`px-2.5 py-1 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                  active && tp.isSunsetMode
+                    ? 'bg-gradient-to-r from-orange-500/35 to-rose-500/35 border-orange-400 text-amber-100'
+                    : active
+                      ? 'bg-amber-400/20 border-amber-400/70 text-amber-200'
+                      : tp.isSunsetMode
+                        ? 'bg-orange-500/10 hover:bg-orange-500/20 border-orange-400/35 text-orange-200'
+                        : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-slate-200'
+                }`}
+              >
+                {tp.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-3 gap-2 pt-1">
