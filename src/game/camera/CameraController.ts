@@ -293,18 +293,18 @@ export class CameraController {
       const vibX = Math.sin(this.orbitTime * vibFreq) * vibAmp;
       const vibY = Math.cos(this.orbitTime * vibFreq * 1.37) * vibAmp;
 
-      // Rider helmet eye position tucked cleanly behind windscreen looking over TFT gauges
+      // Rider helmet eye position framed cleanly over handlebars, round blue K-Light speedo & both rétroviseurs
       const eyeLocal = new THREE.Vector3(
-        -bike.riderLeanOffset * 0.14 + vibX,
-        1.27 - bike.riderTuck * 0.13 - bike.suspensionFront * 0.045 + vibY,
-        0.02 + bike.riderTuck * 0.11,
+        -bike.riderLeanOffset * 0.12 + vibX,
+        1.30 - bike.riderTuck * 0.10 - bike.suspensionFront * 0.04 + vibY,
+        -0.17 + bike.riderTuck * 0.09,
       );
 
       if (bikeRigMatrixWorld) {
         eyeLocal.applyMatrix4(bikeRigMatrixWorld);
         _desiredPos.copy(eyeLocal);
       } else {
-        _desiredPos.set(bike.x + fwdX * 0.05, bike.y + 1.25, bike.z + fwdZ * 0.05);
+        _desiredPos.set(bike.x - fwdX * 0.17, bike.y + 1.30, bike.z - fwdZ * 0.17);
       }
 
       // Look direction combines natural corner anticipation + user drag head-look
@@ -313,7 +313,7 @@ export class CameraController {
       const cosPitch = Math.cos(this.fpPitch);
       _desiredLook.set(
         _desiredPos.x + Math.sin(lookYaw) * lookDist * cosPitch,
-        _desiredPos.y - 1.15 + Math.sin(bike.pitch) * 6 + Math.sin(this.fpPitch) * lookDist,
+        _desiredPos.y - 1.45 + Math.sin(bike.pitch) * 6 + Math.sin(this.fpPitch) * lookDist,
         _desiredPos.z + Math.cos(lookYaw) * lookDist * cosPitch,
       );
 

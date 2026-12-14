@@ -18,6 +18,8 @@ export interface BuiltMotorcycleRig {
   headlightMat: THREE.MeshStandardMaterial;
   paintMaterials: THREE.MeshPhysicalMaterial[];
   rimMaterials: THREE.MeshStandardMaterial[];
+  setMirrorTexture: (texture: THREE.Texture | null) => void;
+  setSpeedUnit: (useMetric: boolean) => void;
   updateFromPhysics: (state: MotorcyclePhysicsState, isNightOrTunnel: boolean) => void;
   applyCustomization: (custom: BikeCustomization) => void;
   dispose: () => void;
@@ -185,10 +187,12 @@ export function buildMotorcycleRig(
   );
 
   const mirrorGlassMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xd9e8f5,
-      metalness: 1.0,
-      roughness: 0.04,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+      metalness: 0.92,
+      roughness: 0.05,
     }),
   );
 
@@ -597,10 +601,13 @@ export function buildMotorcycleRig(
     mirrorHousing.rotation.y = side * -0.18;
     steeringGroup.add(mirrorHousing);
 
-    const mirrorGlass = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(0.105, 0.05)),
-      mirrorGlassMat,
-    );
+    const mirrorPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.105, 0.05));
+    const mirrorUv = mirrorPlaneGeo.attributes.uv;
+    for (let i = 0; i < mirrorUv.count; i += 1) {
+      mirrorUv.setX(i, 1 - mirrorUv.getX(i));
+    }
+    mirrorUv.needsUpdate = true;
+    const mirrorGlass = new THREE.Mesh(mirrorPlaneGeo, mirrorGlassMat);
     mirrorGlass.position.set(side * 0.32, barHeight + 0.15, 0.046);
     mirrorGlass.rotation.y = Math.PI + side * -0.18;
     steeringGroup.add(mirrorGlass);
@@ -731,7 +738,168 @@ export function buildMotorcycleRig(
   chassisGroup.add(headlightBeamMesh);
 
   // External Blender GLTF/GLB Asset Loader (e.g., Keeway K-Light 202 /models/klight.glb)
+  // Plus authentic Keeway K-Light round electric-blue LCD speedometer & live reflective rétroviseurs
+  // mounted directly on chassisGroup so they remain 100% visible in BOTH First-Person AND Third-Person!
+  let klightLcdCanvas: HTMLCanvasElement | null = null;
+  let klightLcdCtx: CanvasRenderingContext2D | null = null;
+  let klightLcdTex: THREE.CanvasTexture | null = null;
+  let useMetricUnit = true;
+
   if (spec.gltfModelUrl) {
+    const klightCockpitGroup = new THREE.Group();
+    klightCockpitGroup.name = 'KLightCockpitAccessories';
+    chassisGroup.add(klightCockpitGroup);
+
+    // 1. Keeway K-Light Round Electric-Blue Backlit LCD Speedometer ("Speed Contor")
+    // Mounted flush on the exact measured K-Light center handlebar clamp pod (x=0, y=1.138, z=0.452)
+    klightLcdCanvas = document.createElement('canvas');
+    klightLcdCanvas.width = 512;
+    klightLcdCanvas.height = 512;
+    klightLcdCtx = klightLcdCanvas.getContext('2d')!;
+    klightLcdTex = new THREE.CanvasTexture(klightLcdCanvas);
+    klightLcdTex.colorSpace = THREE.SRGBColorSpace;
+    klightLcdTex.anisotropy = isSoftwareGl ? 2 : 8;
+
+    const bezelMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x101318,
+        metalness: 0.76,
+        roughness: 0.30,
+      }),
+    );
+    const innerBevelMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x07090d,
+        metalness: 0.52,
+        roughness: 0.44,
+      }),
+    );
+    const lcdGlassLensMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xdff6ff,
+        metalness: 0.05,
+        roughness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      }),
+    );
+    const lcdScreenMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: klightLcdTex,
+        toneMapped: false,
+      }),
+    );
+
+    const speedoPod = new THREE.Group();
+    // Local +Z faces backward toward the rider (-Z in bike space), pitched upward 32° toward eyes
+    speedoPod.position.set(0, 1.142, 0.454);
+    speedoPod.rotation.order = 'YXZ';
+    speedoPod.rotation.y = Math.PI;
+    speedoPod.rotation.x = -0.54;
+    klightCockpitGroup.add(speedoPod);
+
+    // Deep machined matte-black cylindrical instrument housing
+    const speedoBody = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.062, 0.056, 0.046, 36)),
+      bezelMat,
+    );
+    speedoBody.rotation.x = Math.PI / 2;
+    speedoBody.position.z = -0.021;
+    speedoBody.castShadow = true;
+    speedoPod.add(speedoBody);
+
+    // Thick outer metallic circular bezel ring (matches K-Light photo silhouette)
+    const speedoOuterBezel = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.058, 0.0085, 16, 40)),
+      bezelMat,
+    );
+    speedoOuterBezel.position.z = 0.004;
+    speedoPod.add(speedoOuterBezel);
+
+    // Inner stepped black recess ring
+    const speedoInnerRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.0515, 0.0032, 12, 36)),
+      innerBevelMat,
+    );
+    speedoInnerRing.position.z = 0.0035;
+    speedoPod.add(speedoInnerRing);
+
+    // Glowing electric-blue circular LCD display face
+    const speedoDial = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(0.0525, 44)),
+      lcdScreenMat,
+    );
+    speedoDial.position.z = 0.002;
+    speedoPod.add(speedoDial);
+
+    // Glossy protective curved glass cover catching real Mediterranean sun/sunset highlights
+    const speedoGlass = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(0.0535, 36)),
+      lcdGlassLensMat,
+    );
+    speedoGlass.position.z = 0.0065;
+    speedoPod.add(speedoGlass);
+
+    // Dual handlebar riser clamp bolts visual detail right below pod (subtle authenticity)
+    const clampBracket = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.042, 0.028, 0.018)),
+      innerBevelMat,
+    );
+    clampBracket.position.set(0, -0.064, -0.014);
+    speedoPod.add(clampBracket);
+
+    // 2. Real Reflective Mirrors on Left & Right K-Light Rétroviseurs
+    // Measured exact rear mirror faces on klight.glb: x=±0.466, y=1.128, z=0.344
+    const mirrorDiscGeo = trackGeo(new THREE.CircleGeometry(0.046, 36));
+    const mirrorDiscUv = mirrorDiscGeo.attributes.uv;
+    for (let i = 0; i < mirrorDiscUv.count; i += 1) {
+      mirrorDiscUv.setX(i, 1 - mirrorDiscUv.getX(i));
+    }
+    mirrorDiscUv.needsUpdate = true;
+
+    for (const side of [-1, 1]) {
+      const mirrorPod = new THREE.Group();
+      mirrorPod.position.set(side * 0.466, 1.128, 0.345);
+      mirrorPod.rotation.order = 'YXZ';
+      // Face backward (-Z) angled slightly inward toward the rider's eyes
+      mirrorPod.rotation.y = Math.PI - side * 0.14;
+      mirrorPod.rotation.x = -0.04;
+      klightCockpitGroup.add(mirrorPod);
+
+      // Matte-black round bar-end mirror bezel rim
+      const mirrorRim = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.048, 0.0052, 12, 32)),
+        bezelMat,
+      );
+      mirrorRim.position.z = 0.002;
+      mirrorPod.add(mirrorRim);
+
+      // Thin matte-black backing cup sealing cleanly onto the GLB rétroviseur head
+      const mirrorCap = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.050, 0.046, 0.012, 28)),
+        innerBevelMat,
+      );
+      mirrorCap.rotation.x = Math.PI / 2;
+      mirrorCap.position.z = -0.005;
+      mirrorPod.add(mirrorCap);
+
+      // Live real-time reflective mirror glass disc
+      const mirrorLens = new THREE.Mesh(mirrorDiscGeo, mirrorGlassMat);
+      mirrorLens.position.z = 0.0025;
+      mirrorPod.add(mirrorLens);
+
+      // Crisp specular glass rim sheen
+      const mirrorSheen = new THREE.Mesh(
+        trackGeo(new THREE.CircleGeometry(0.0465, 28)),
+        lcdGlassLensMat,
+      );
+      mirrorSheen.position.z = 0.0042;
+      mirrorPod.add(mirrorSheen);
+    }
+
     const loader = new GLTFLoader();
     loader.load(
       spec.gltfModelUrl,
@@ -798,6 +966,258 @@ export function buildMotorcycleRig(
     );
   }
 
+  // Authentic slanted 7-segment LCD digit helper for the Keeway K-Light speedometer
+  const SEVEN_SEG_MAP: Record<string, number[]> = {
+    '0': [1, 1, 1, 1, 1, 1, 0],
+    '1': [0, 1, 1, 0, 0, 0, 0],
+    '2': [1, 1, 0, 1, 1, 0, 1],
+    '3': [1, 1, 1, 1, 0, 0, 1],
+    '4': [0, 1, 1, 0, 0, 1, 1],
+    '5': [1, 0, 1, 1, 0, 1, 1],
+    '6': [1, 0, 1, 1, 1, 1, 1],
+    '7': [1, 1, 1, 0, 0, 0, 0],
+    '8': [1, 1, 1, 1, 1, 1, 1],
+    '9': [1, 1, 1, 1, 0, 1, 1],
+  };
+
+  const drawSevenSegDigit = (
+    ctx: CanvasRenderingContext2D,
+    digit: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    t: number,
+    activeColor: string,
+    ghostColor: string,
+  ) => {
+    const segs = SEVEN_SEG_MAP[digit] ?? [0, 0, 0, 0, 0, 0, 0];
+    const halfH = h * 0.5;
+    const g = t * 0.28;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.transform(1, 0, -0.14, 1, 0, 0); // Authentic LCD italic slant
+
+    const drawH = (sx: number, sy: number, sw: number, on: boolean) => {
+      ctx.fillStyle = on ? activeColor : ghostColor;
+      ctx.beginPath();
+      ctx.moveTo(sx + t * 0.5, sy);
+      ctx.lineTo(sx + sw - t * 0.5, sy);
+      ctx.lineTo(sx + sw, sy + t * 0.5);
+      ctx.lineTo(sx + sw - t * 0.5, sy + t);
+      ctx.lineTo(sx + t * 0.5, sy + t);
+      ctx.lineTo(sx, sy + t * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    const drawV = (sx: number, sy: number, sh: number, on: boolean) => {
+      ctx.fillStyle = on ? activeColor : ghostColor;
+      ctx.beginPath();
+      ctx.moveTo(sx + t * 0.5, sy);
+      ctx.lineTo(sx + t, sy + t * 0.5);
+      ctx.lineTo(sx + t, sy + sh - t * 0.5);
+      ctx.lineTo(sx + t * 0.5, sy + sh);
+      ctx.lineTo(sx, sy + sh - t * 0.5);
+      ctx.lineTo(sx, sy + t * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    // a (top), b (top-right), c (bottom-right), d (bottom), e (bottom-left), f (top-left), g (middle)
+    drawH(g, 0, w - g * 2, segs[0] === 1);
+    drawV(w - t, g, halfH - g * 1.4, segs[1] === 1);
+    drawV(w - t, halfH + g * 0.4, halfH - g * 1.4, segs[2] === 1);
+    drawH(g, h - t, w - g * 2, segs[3] === 1);
+    drawV(0, halfH + g * 0.4, halfH - g * 1.4, segs[4] === 1);
+    drawV(0, g, halfH - g * 1.4, segs[5] === 1);
+    drawH(g, halfH - t * 0.5, w - g * 2, segs[6] === 1);
+
+    ctx.restore();
+  };
+
+  const drawKlightLcd = (state: MotorcyclePhysicsState) => {
+    if (!klightLcdCtx || !klightLcdTex) return;
+    const ctx = klightLcdCtx;
+    const cx = 256;
+    const cy = 256;
+    const R = 248;
+
+    ctx.clearRect(0, 0, 512, 512);
+
+    // 1. Vivid Electric Cyan-Blue Backlight Gradient (faithful to Keeway K-Light photo)
+    const bgGrad = ctx.createRadialGradient(cx, cy - 18, 22, cx, cy, R);
+    bgGrad.addColorStop(0.0, '#72f4ff');
+    bgGrad.addColorStop(0.45, '#1cd0ff');
+    bgGrad.addColorStop(0.78, '#009cff');
+    bgGrad.addColorStop(0.95, '#0062d6');
+    bgGrad.addColorStop(1.0, '#002c6e');
+    ctx.fillStyle = bgGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle dark bezel inner shadow
+    ctx.strokeStyle = 'rgba(0, 12, 34, 0.72)';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R - 4, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 2. Curved Segmented RPM Bar-Graph Arc (1..12 x1000 r/min)
+    // Sweeps clockwise from 140° (7:40 o'clock) across top (270°) to 40° (4:20 o'clock) => 260° span
+    const startDeg = 142;
+    const spanDeg = 256;
+    const totalBars = 24;
+    const rpmNorm = Math.min(1, Math.max(0, state.rpm / spec.maxRpm));
+    const litBars = Math.round(rpmNorm * totalBars);
+    const outerArcR = 224;
+    const innerArcR = 192;
+
+    // Outer & inner hairline arc guide borders
+    ctx.strokeStyle = 'rgba(3, 30, 62, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerArcR + 4, (startDeg * Math.PI) / 180, ((startDeg + spanDeg) * Math.PI) / 180);
+    ctx.stroke();
+
+    for (let i = 0; i < totalBars; i += 1) {
+      const a0 = ((startDeg + (i / totalBars) * spanDeg + 1.2) * Math.PI) / 180;
+      const a1 = ((startDeg + ((i + 1) / totalBars) * spanDeg - 1.2) * Math.PI) / 180;
+      const isLit = i < litBars;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerArcR, a0, a1);
+      ctx.arc(cx, cy, innerArcR, a1, a0, true);
+      ctx.closePath();
+      ctx.fillStyle = isLit ? '#041f3f' : 'rgba(4, 34, 68, 0.14)';
+      ctx.fill();
+    }
+
+    // RPM scale numbers 1 .. 12 inside the arc
+    ctx.fillStyle = '#042244';
+    ctx.font = 'bold 21px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labelR = 166;
+    for (let n = 1; n <= 12; n += 1) {
+      const frac = n / 12;
+      const rad = ((startDeg + frac * spanDeg) * Math.PI) / 180;
+      const lx = cx + Math.cos(rad) * labelR;
+      const ly = cy + Math.sin(rad) * labelR;
+      ctx.fillText(String(n), lx, ly);
+    }
+
+    // Micro RPM legend below "6"
+    ctx.fillStyle = 'rgba(3, 30, 60, 0.78)';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('x1000 r/min', cx, 128);
+
+    // 3. Upper-Center Trip / Odometer LCD Readout (e.g., 2695.2 km)
+    const odoVal = (2695.0 + state.distanceTraveledKm).toFixed(1);
+    ctx.fillStyle = '#042244';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(odoVal, cx - 8, 165);
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(useMetricUnit ? 'km' : 'mi', cx + 64, 168);
+
+    // 4. Giant Crisp 7-Segment Digital Speed Readout (Center)
+    const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
+    const speedStr = String(speedVal);
+    const digitW = 54;
+    const digitH = 104;
+    const digitGap = 14;
+    const digitThick = 11;
+    const ghost = 'rgba(3, 32, 64, 0.08)';
+    const ink = '#031d38';
+
+    // Always position like real 3-digit K-Light LCD right-aligned in center window
+    const startX = cx - (digitW * 3 + digitGap * 2) * 0.5 + 16;
+    const digitY = 196;
+    const padded = speedStr.padStart(3, ' ');
+    for (let d = 0; d < 3; d += 1) {
+      const ch = padded[d];
+      const dx = startX + d * (digitW + digitGap);
+      if (ch === ' ') {
+        // Subtle unlit ghost 8 only on tens/hundreds if desired
+        drawSevenSegDigit(ctx, ' ', dx, digitY, digitW, digitH, digitThick, ink, ghost);
+      } else {
+        drawSevenSegDigit(ctx, ch, dx, digitY, digitW, digitH, digitThick, ink, ghost);
+      }
+    }
+
+    // Speed unit label + Gear indicator + compact fuel segments below speed
+    ctx.fillStyle = '#042244';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', cx + 68, 322);
+
+    // Compact fuel bar on lower-left above crescent
+    const fuelSegs = 6;
+    const litFuel = Math.max(1, Math.round((state.fuelPercent / 100) * fuelSegs));
+    ctx.fillStyle = '#042244';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('F', 124, 320);
+    for (let f = 0; f < fuelSegs; f += 1) {
+      ctx.fillStyle = f < litFuel ? '#042040' : 'rgba(4, 34, 68, 0.14)';
+      ctx.fillRect(138 + f * 12, 313, 9, 13);
+    }
+
+    // Gear readout pill
+    const gearText = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : String(state.gear);
+    ctx.fillStyle = '#042040';
+    ctx.font = 'bold 24px monospace';
+    ctx.fillText(gearText, cx - 2, 324);
+
+    // 5. Recessed Matte-Black Lower Crescent Housing (with trip pin + glowing blue indicator LED!)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R - 4, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.fillStyle = '#080e1a';
+    ctx.beginPath();
+    ctx.moveTo(96, 468);
+    ctx.lineTo(154, 386);
+    ctx.quadraticCurveTo(cx, 356, 358, 386);
+    ctx.lineTo(416, 468);
+    ctx.lineTo(416, 512);
+    ctx.lineTo(96, 512);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(0, 140, 255, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Small rubber trip-reset button in lower center
+    ctx.fillStyle = '#151c28';
+    ctx.beginPath();
+    ctx.arc(cx, 434, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#273245';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Bright glowing cyan-white status LED at bottom-left (~7:20 o'clock, exact match to user's photo!)
+    const ledX = 180;
+    const ledY = 408;
+    const ledHalo = ctx.createRadialGradient(ledX, ledY, 4, ledX, ledY, 44);
+    ledHalo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    ledHalo.addColorStop(0.28, 'rgba(155, 245, 255, 0.95)');
+    ledHalo.addColorStop(0.58, 'rgba(0, 180, 255, 0.55)');
+    ledHalo.addColorStop(1.0, 'rgba(0, 140, 255, 0.0)');
+    ctx.fillStyle = ledHalo;
+    ctx.beginPath();
+    ctx.arc(ledX, ledY, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    klightLcdTex.needsUpdate = true;
+  };
+
   let tftTimer = 0;
 
   const drawTft = (state: MotorcyclePhysicsState) => {
@@ -816,11 +1236,12 @@ export function buildMotorcycleRig(
     tftCtx.fillStyle = '#f8fafc';
     tftCtx.font = 'bold 54px monospace';
     tftCtx.textAlign = 'left';
-    tftCtx.fillText(String(Math.round(state.speedMs * 3.6)).padStart(3, '0'), 18, 92);
+    const spd = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
+    tftCtx.fillText(String(spd).padStart(3, '0'), 18, 92);
 
     tftCtx.fillStyle = '#94a3b8';
     tftCtx.font = 'bold 14px sans-serif';
-    tftCtx.fillText('KM/H', 18, 112);
+    tftCtx.fillText(useMetricUnit ? 'KM/H' : 'MPH', 18, 112);
 
     // Gear badge
     tftCtx.fillStyle = '#0ea5e9';
@@ -837,6 +1258,30 @@ export function buildMotorcycleRig(
     tftCtx.fillRect(114, 108, (124 * state.fuelPercent) / 100, 8);
 
     tftTex.needsUpdate = true;
+  };
+
+  const setMirrorTexture = (texture: THREE.Texture | null) => {
+    if (texture) {
+      mirrorGlassMat.map = texture;
+      mirrorGlassMat.emissiveMap = texture;
+      mirrorGlassMat.emissive.setHex(0xffffff);
+      mirrorGlassMat.emissiveIntensity = 0.85;
+      mirrorGlassMat.color.setHex(0x8fa6ba);
+      mirrorGlassMat.metalness = 0.25;
+      mirrorGlassMat.roughness = 0.06;
+    } else {
+      mirrorGlassMat.map = null;
+      mirrorGlassMat.emissiveMap = null;
+      mirrorGlassMat.emissiveIntensity = 0;
+      mirrorGlassMat.color.setHex(0xd9e8f5);
+      mirrorGlassMat.metalness = 0.92;
+      mirrorGlassMat.roughness = 0.05;
+    }
+    mirrorGlassMat.needsUpdate = true;
+  };
+
+  const setSpeedUnit = (useMetric: boolean) => {
+    useMetricUnit = useMetric;
   };
 
   const applyCustomization = (custom: BikeCustomization) => {
@@ -884,9 +1329,12 @@ export function buildMotorcycleRig(
     beamMat.opacity = 0;
     headlightBeamMesh.visible = false;
 
-    // Throttle TFT canvas redraw (~15 Hz) to keep CPU lean
+    // Update live dashboard gauges (K-Light round blue LCD at ~20Hz, procedural TFT at ~15Hz)
     tftTimer += 1;
-    if (tftTimer % 4 === 0) {
+    if (klightLcdCtx && (tftTimer === 1 || tftTimer % 3 === 0)) {
+      drawKlightLcd(state);
+    }
+    if (tftTimer === 1 || tftTimer % 4 === 0) {
       drawTft(state);
     }
   };
@@ -905,6 +1353,8 @@ export function buildMotorcycleRig(
     headlightMat,
     paintMaterials,
     rimMaterials,
+    setMirrorTexture,
+    setSpeedUnit,
     updateFromPhysics,
     applyCustomization,
     dispose: () => {
@@ -926,6 +1376,7 @@ export function buildMotorcycleRig(
           }
         });
       }
+      klightLcdTex?.dispose();
       tftTex.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

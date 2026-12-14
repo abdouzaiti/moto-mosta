@@ -53,10 +53,10 @@ export const TachometerHUD: React.FC<TachometerHUDProps> = ({ telemetry, useMetr
 
   return (
     <div
-      className="pointer-events-none select-none flex flex-col items-end"
+      className="pointer-events-none select-none flex flex-col items-end [@media(max-height:540px)]:items-center"
       aria-label="Motorcycle telemetry cluster"
     >
-      <div className="relative w-[178px] h-[168px] sm:w-[196px] sm:h-[184px]">
+      <div className="relative w-[126px] h-[118px] sm:w-[192px] sm:h-[180px] [@media(max-height:540px)]:w-[96px] [@media(max-height:540px)]:h-[90px]">
         <svg viewBox="0 0 184 176" className="w-full h-full overflow-visible">
           {/* Subtle dark dial backing disc */}
           <circle cx={cx} cy={cy} r={82} fill="rgba(8, 12, 20, 0.56)" />
@@ -160,32 +160,32 @@ export const TachometerHUD: React.FC<TachometerHUDProps> = ({ telemetry, useMetr
         </svg>
 
         {/* Bottom-right large italic digital Speedometer readout */}
-        <div className="absolute right-1.5 bottom-0.5 flex flex-col items-end">
-          <span className="text-[10px] font-semibold tracking-wider text-slate-300 leading-none">
+        <div className="absolute right-1 bottom-0.5 flex flex-col items-end">
+          <span className="text-[8px] sm:text-[10px] [@media(max-height:540px)]:text-[7px] font-semibold tracking-wider text-slate-300 leading-none">
             {unitLabel}
           </span>
-          <span className="font-display italic font-bold text-[44px] sm:text-[50px] leading-[0.88] tracking-tight text-white tabular-nums drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+          <span className="font-display italic font-bold text-[30px] sm:text-[48px] [@media(max-height:540px)]:text-[24px] leading-[0.88] tracking-tight text-white tabular-nums drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
             {String(displaySpeed).padStart(3, '0')}
           </span>
         </div>
       </div>
 
       {/* Slim Fuel Gauge & Lean Angle Readout */}
-      <div className="mt-1 flex items-center gap-3 px-2.5 py-1 rounded-md bg-[#080c14]/75 border border-white/10">
+      <div className="mt-1 [@media(max-height:540px)]:mt-0.5 flex items-center gap-2 sm:gap-3 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md bg-[#080c14]/75 border border-white/10">
         <div className="flex items-center gap-1.5">
-          <Fuel className={`w-3.5 h-3.5 ${isLowFuel ? 'text-red-400' : 'text-amber-400'}`} />
-          <div className="w-16 h-1.5 bg-white/15 rounded-full overflow-hidden">
+          <Fuel className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isLowFuel ? 'text-red-400' : 'text-amber-400'}`} />
+          <div className="w-10 sm:w-16 [@media(max-height:540px)]:w-10 h-1.5 bg-white/15 rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-colors ${isLowFuel ? 'bg-red-500' : 'bg-amber-400'}`}
               style={{ width: `${Math.max(0, Math.min(100, fuelPercent))}%` }}
             />
           </div>
-          <span className="font-telemetry text-[11px] text-slate-200 w-7 text-right">
+          <span className="font-telemetry text-[10px] sm:text-[11px] [@media(max-height:540px)]:text-[9px] text-slate-200 w-6 sm:w-7 text-right">
             {Math.round(fuelPercent)}%
           </span>
         </div>
-        <span className="text-white/20">·</span>
-        <span className="font-telemetry text-[11px] text-slate-300">
+        <span className="text-white/20 [@media(max-height:540px)]:hidden">·</span>
+        <span className="font-telemetry text-[10px] sm:text-[11px] text-slate-300 [@media(max-height:540px)]:hidden">
           {absLean}° lean
         </span>
       </div>

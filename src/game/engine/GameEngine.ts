@@ -65,6 +65,12 @@ export class GameEngine {
   private readonly rapier: RapierPhysicsWorld;
   private readonly controller: MotorcycleController;
   private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private readonly mirrorRenderTarget: THREE.WebGLRenderTarget;
+  private readonly mirrorCamera: THREE.PerspectiveCamera;
+  private readonly mirrorCamPos = new THREE.Vector3();
+  private readonly mirrorCamLook = new THREE.Vector3();
+  private readonly mirrorCamUp = new THREE.Vector3();
+  private mirrorFrameCounter = 0;
 
   private bikeRig: BuiltMotorcycleRig;
   private riderRig: BuiltRiderRig;
@@ -167,6 +173,16 @@ export class GameEngine {
     );
 
     this.bikeRig = buildMotorcycleRig(bikeSpec, this.customization, this.textures, this.isSoftwareGl);
+    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(160, 160, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+    });
+    this.mirrorRenderTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    this.mirrorCamera = new THREE.PerspectiveCamera(62, 1, 0.35, 420);
+    this.bikeRig.setMirrorTexture(this.mirrorRenderTarget.texture);
+    this.bikeRig.setSpeedUnit(this.settings.useMetric);
     this.riderRig = buildRiderRig(bikeSpec.category);
     this.bikeRig.chassisGroup.add(this.riderRig.root);
     this.scene.add(this.bikeRig.root);
@@ -276,6 +292,7 @@ export class GameEngine {
     const preset = GRAPHICS_PRESETS[next.graphicsPreset];
 
     this.cameraController.distanceMultiplier = next.cameraDistance;
+    this.bikeRig.setSpeedUnit(next.useMetric);
     this.audioEngine.updateSettings(next.audio);
     this.worldObjects.setFoliageDensity(preset.foliageDensity);
     this.weatherSystem.setRainCount(preset.rainCount);
@@ -302,6 +319,8 @@ export class GameEngine {
       this.riderRig.dispose();
 
       this.bikeRig = buildMotorcycleRig(spec, custom, this.textures, this.isSoftwareGl);
+      this.bikeRig.setMirrorTexture(this.mirrorRenderTarget.texture);
+      this.bikeRig.setSpeedUnit(this.settings.useMetric);
       this.riderRig = buildRiderRig(spec.category);
       this.bikeRig.chassisGroup.add(this.riderRig.root);
       this.riderRig.setVisible(
@@ -538,6 +557,16 @@ export class GameEngine {
       this.gameMode === 'paused' || this.gameMode === 'title',
     );
 
+    // Update live rear-view mirror reflection pass (every 2nd frame on GPU, 6th on software GL)
+    this.mirrorFrameCounter += 1;
+    const mirrorStride = this.isSoftwareGl ? 6 : 2;
+    if (
+      this.gameMode !== 'title' &&
+      (this.mirrorFrameCounter === 1 || this.mirrorFrameCounter % mirrorStride === 0)
+    ) {
+      this.renderRearViewMirrors();
+    }
+
     // Render Scene
     this.renderer.render(this.scene, this.camera);
 
@@ -582,6 +611,25 @@ export class GameEngine {
     this.scheduleNextFrame();
   };
 
+  private renderRearViewMirrors(): void {
+    const m = this.bikeRig.chassisGroup.matrixWorld;
+    // Position rear-view reflection camera right behind the mirrors looking straight back along -Z
+    this.mirrorCamPos.set(0, 1.18, -0.04).applyMatrix4(m);
+    this.mirrorCamLook.set(0, 1.12, -26).applyMatrix4(m);
+    this.mirrorCamUp.set(0, 1, 0).transformDirection(m).normalize();
+
+    this.mirrorCamera.position.copy(this.mirrorCamPos);
+    this.mirrorCamera.up.copy(this.mirrorCamUp);
+    this.mirrorCamera.lookAt(this.mirrorCamLook);
+
+    const prevBikeVisible = this.bikeRig.root.visible;
+    this.bikeRig.root.visible = false;
+    this.renderer.setRenderTarget(this.mirrorRenderTarget);
+    this.renderer.render(this.scene, this.mirrorCamera);
+    this.renderer.setRenderTarget(null);
+    this.bikeRig.root.visible = prevBikeVisible;
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -607,6 +655,7 @@ export class GameEngine {
     this.atmosphere.dispose();
     this.weatherSystem.dispose();
     this.textures.dispose();
+    this.mirrorRenderTarget.dispose();
     this.envRenderTarget.dispose();
     this.renderer.dispose();
 

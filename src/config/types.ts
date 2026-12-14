@@ -83,6 +83,7 @@ export interface GameSettings {
   timeOfDay: number; // 0..24 hours
   weather: WeatherType;
   showTouchControls: 'auto' | 'on' | 'off';
+  gyroSteering: boolean;
   audio: AudioSettings;
   useMetric: boolean;
 }

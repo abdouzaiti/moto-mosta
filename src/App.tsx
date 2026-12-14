@@ -12,6 +12,7 @@ import type {
 } from './config/types';
 import type { GameEngine } from './game/engine/GameEngine';
 import { useFullscreen } from './hooks/useFullscreen';
+import { useGyroSteering } from './hooks/useGyroSteering';
 import { GarageOverlay } from './ui/garage/GarageOverlay';
 import { MinimapHUD } from './ui/hud/MinimapHUD';
 import { MobileControls } from './ui/hud/MobileControls';
@@ -125,6 +126,53 @@ export default function App() {
     saveCustomization(next);
     engineRef.current?.applyCustomization(next);
   }, []);
+
+  const handleGyroSteer = useCallback((steer: number) => {
+    engineRef.current?.setTouchControl({ steer });
+  }, []);
+
+  const gyro = useGyroSteering(
+    settings.gyroSteering,
+    gameMode === 'riding',
+    handleGyroSteer,
+  );
+
+  const handleToggleGyro = useCallback(
+    async (enable: boolean) => {
+      if (!enable) {
+        handleSettingsChange({ ...settings, gyroSteering: false });
+        engineRef.current?.setTouchControl({ steer: 0 });
+        showNotification('Steering: Touch Buttons');
+        return;
+      }
+      const res = await gyro.requestAndEnable();
+      if (res === 'unsupported') {
+        showNotification('Gyroscope not available on this device');
+        return;
+      }
+      if (res === 'denied') {
+        showNotification('Motion sensor permission denied');
+        return;
+      }
+      handleSettingsChange({ ...settings, gyroSteering: true });
+      showNotification('Gyroscope Tilt Steering Enabled');
+    },
+    [settings, gyro, handleSettingsChange, showNotification],
+  );
+
+  const handleCalibrateGyro = useCallback(() => {
+    gyro.recalibrate();
+    showNotification('Gyroscope Center Calibrated');
+  }, [gyro, showNotification]);
+
+  const handleToggleCamera = useCallback(() => {
+    const next = engineRef.current?.toggleCamera();
+    if (next) {
+      showNotification(
+        next === 'first_person' ? 'First-Person Cockpit View' : 'Third-Person Chase View',
+      );
+    }
+  }, [showNotification]);
 
   const handleCycleWeather = useCallback(() => {
     const idx = WEATHER_CYCLE.indexOf(settings.weather);
@@ -244,50 +292,51 @@ export default function App() {
         />
       )}
 
-      {/* Top Riding / Vista Bar + POI Interaction Prompt */}
+      {/* Clean Top Screen (ONLY 3-line menu button while riding) + POI Prompt */}
       {(gameMode === 'riding' || gameMode === 'vista') && (
         <TopOverlayHUD
           telemetry={telemetry}
           gameMode={gameMode}
           notification={notification}
-          isFullscreen={isFullscreen}
-          isStandalone={isStandalone}
-          onToggleCamera={() => {
-            const next = engineRef.current?.toggleCamera();
-            if (next) {
-              showNotification(
-                next === 'first_person' ? 'First-Person Cockpit View' : 'Third-Person Chase View',
-              );
-            }
-          }}
-          onOpenGarage={() => engineRef.current?.setGameMode('garage')}
           onOpenPause={() => engineRef.current?.setGameMode('paused')}
-          onCycleWeather={handleCycleWeather}
-          onCycleTime={handleCycleTime}
-          onToggleSunset={handleToggleSunsetMode}
-          onToggleFullscreen={handleToggleFullscreen}
           onInteract={() => engineRef.current?.handleInteract()}
-          onResetBike={() => engineRef.current?.resetBikeToNearestRoad()}
         />
       )}
 
-      {/* Forza-Inspired Minimalist Bottom HUD (Minimap Left, Tachometer/Speed Right) */}
+      {/* Responsive Minimap & Speedometer HUD:
+          - Desktop: Full Forza bottom-left & bottom-right
+          - Portrait Phone: Compact above bottom touch pedals
+          - Rotated Landscape Phone (max-height: 540px): Compact Minimap top-left & Compact Speedo bottom-center (zero overlap!) */}
       {gameMode === 'riding' && (
-        <div
-          className={`pointer-events-none fixed inset-x-0 z-10 flex items-end justify-between px-4 sm:px-6 ${
-            showMobileControls ? 'bottom-32' : 'bottom-4 sm:bottom-6'
-          }`}
-        >
-          <MinimapHUD
-            roadNetwork={engineRef.current?.roadNetwork ?? null}
-            telemetry={telemetry}
-          />
-          <TachometerHUD telemetry={telemetry} useMetric={settings.useMetric} />
-        </div>
+        <>
+          <div
+            className={`pointer-events-none fixed z-10 left-3 sm:left-6 pl-[env(safe-area-inset-left)] ${
+              showMobileControls ? 'bottom-28' : 'bottom-4 sm:bottom-6'
+            } [@media(max-height:540px)]:bottom-auto [@media(max-height:540px)]:top-2.5 [@media(max-height:540px)]:left-3 [@media(max-height:540px)]:pt-[env(safe-area-inset-top)]`}
+          >
+            <MinimapHUD
+              roadNetwork={engineRef.current?.roadNetwork ?? null}
+              telemetry={telemetry}
+            />
+          </div>
+
+          <div
+            className={`pointer-events-none fixed z-10 right-3 sm:right-6 pr-[env(safe-area-inset-right)] ${
+              showMobileControls ? 'bottom-28' : 'bottom-4 sm:bottom-6'
+            } [@media(max-height:540px)]:right-auto [@media(max-height:540px)]:left-1/2 [@media(max-height:540px)]:-translate-x-1/2 [@media(max-height:540px)]:bottom-2 [@media(max-height:540px)]:pr-0 [@media(max-height:540px)]:pb-[env(safe-area-inset-bottom)]`}
+          >
+            <TachometerHUD telemetry={telemetry} useMetric={settings.useMetric} />
+          </div>
+        </>
       )}
 
-      {/* Responsive Android / Mobile Multi-Touch Riding Controls */}
-      {showMobileControls && <MobileControls onControlChange={handleTouchControl} />}
+      {/* Responsive Android / Mobile Multi-Touch Riding Controls (adapts cleanly when Gyroscope is active) */}
+      {showMobileControls && (
+        <MobileControls
+          gyroSteering={settings.gyroSteering}
+          onControlChange={handleTouchControl}
+        />
+      )}
 
       {/* Interactive 3D Garage & Motorcycle Customization */}
       {gameMode === 'garage' && (
@@ -298,12 +347,25 @@ export default function App() {
         />
       )}
 
-      {/* Pause Menu, Fast Travel & Graphics/Audio Settings */}
+      {/* 3-Line Menu: Quick Ride Actions, Parameters (with Gyroscope), Destinations & Controls */}
       {gameMode === 'paused' && (
         <PauseMenu
           pois={engineRef.current?.roadNetwork.pois ?? []}
+          telemetry={telemetry}
           settings={settings}
+          isFullscreen={isFullscreen}
+          isStandalone={isStandalone}
+          isInstallable={isInstallable}
+          gyroSupported={gyro.supported}
           onSettingsChange={handleSettingsChange}
+          onToggleGyro={handleToggleGyro}
+          onCalibrateGyro={handleCalibrateGyro}
+          onToggleCamera={handleToggleCamera}
+          onToggleSunset={handleToggleSunsetMode}
+          onCycleTime={handleCycleTime}
+          onCycleWeather={handleCycleWeather}
+          onToggleFullscreen={handleToggleFullscreen}
+          onInstallApp={handleInstallApp}
           onResume={() => engineRef.current?.setGameMode('riding')}
           onOpenGarage={() => engineRef.current?.setGameMode('garage')}
           onFastTravel={handleFastTravel}

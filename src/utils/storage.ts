@@ -14,6 +14,7 @@ export function getDefaultSettings(): GameSettings {
     timeOfDay: 16.75, // Golden afternoon Mediterranean light
     weather: 'clear',
     showTouchControls: 'auto',
+    gyroSteering: false,
     audio: {
       masterVolume: 0.72,
       engineVolume: 0.8,

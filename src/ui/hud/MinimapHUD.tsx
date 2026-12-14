@@ -148,16 +148,16 @@ export const MinimapHUD: React.FC<MinimapHUDProps> = ({ roadNetwork, telemetry }
   }, [roadNetwork, telemetry.positionX, telemetry.positionZ, telemetry.headingRad]);
 
   return (
-    <div className="pointer-events-none select-none flex flex-col items-start gap-1.5">
-      <div className="relative w-[132px] h-[132px] sm:w-[152px] sm:h-[152px]">
+    <div className="pointer-events-none select-none flex flex-col items-start gap-1">
+      <div className="relative w-[104px] h-[104px] sm:w-[148px] sm:h-[148px] [@media(max-height:540px)]:w-[84px] [@media(max-height:540px)]:h-[84px]">
         <canvas ref={canvasRef} className="w-full h-full" />
       </div>
-      <div className="px-2 py-0.5 rounded bg-[#080c14]/75 border border-white/10 text-[11px] text-slate-300 flex items-center gap-2">
-        <span className="font-medium text-white truncate max-w-[140px]">
+      <div className="px-2 py-0.5 [@media(max-height:540px)]:px-1.5 [@media(max-height:540px)]:py-0.5 rounded bg-[#080c14]/75 border border-white/10 text-[10px] sm:text-[11px] [@media(max-height:540px)]:text-[9px] text-slate-300 flex items-center gap-1.5">
+        <span className="font-medium text-white truncate max-w-[96px] sm:max-w-[140px] [@media(max-height:540px)]:max-w-[82px]">
           {telemetry.currentZone}
         </span>
-        <span className="text-white/25">·</span>
-        <span className="font-telemetry text-slate-300">
+        <span className="text-white/25 [@media(max-height:540px)]:hidden">·</span>
+        <span className="font-telemetry text-slate-300 [@media(max-height:540px)]:hidden">
           {telemetry.distanceTraveledKm.toFixed(1)} km
         </span>
       </div>

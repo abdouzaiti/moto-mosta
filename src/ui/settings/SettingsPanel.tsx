@@ -1,11 +1,14 @@
 import React from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Compass, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { GRAPHICS_PRESETS } from '../../config/graphicsPresets';
 import type { GameSettings, GraphicsPresetId, WeatherType } from '../../config/types';
 
 interface SettingsPanelProps {
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
+  onToggleGyro?: (enable: boolean) => Promise<void> | void;
+  onCalibrateGyro?: () => void;
+  gyroSupported?: boolean;
 }
 
 const PRESET_ORDER: GraphicsPresetId[] = ['ultra', 'high', 'medium', 'low'];
@@ -24,7 +27,13 @@ const WEATHER_OPTIONS: { id: WeatherType; label: string }[] = [
   { id: 'rain', label: 'Mostaganem Rain' },
 ];
 
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onChange }) => {
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  settings,
+  onChange,
+  onToggleGyro,
+  onCalibrateGyro,
+  gyroSupported = true,
+}) => {
   const updateAudio = (partial: Partial<GameSettings['audio']>) => {
     onChange({
       ...settings,
@@ -32,10 +41,69 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onChange
     });
   };
 
+  const handleSelectGyro = (enable: boolean) => {
+    if (onToggleGyro) {
+      void onToggleGyro(enable);
+    } else {
+      onChange({ ...settings, gyroSteering: enable });
+    }
+  };
+
   return (
     <div className="space-y-6 text-sm">
-      {/* Graphics Quality Presets */}
+      {/* Riding Steering Mode (Touch Buttons vs Gyroscope Tilt) */}
       <section>
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <Compass className="w-4 h-4 text-amber-400" />
+            <h3 className="font-semibold text-white">Riding Steering</h3>
+          </div>
+          {settings.gyroSteering && onCalibrateGyro && (
+            <button
+              type="button"
+              onClick={onCalibrateGyro}
+              className="px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[11px] font-medium text-slate-200 flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Calibrate Center
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => handleSelectGyro(false)}
+            className={`py-2.5 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+              !settings.gyroSteering
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+            }`}
+          >
+            Touch Buttons
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectGyro(true)}
+            className={`py-2.5 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+              settings.gyroSteering
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+            }`}
+          >
+            Gyroscope Tilt
+          </button>
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-400">
+          {!gyroSupported
+            ? 'Gyroscope sensors are available on phones and tablets.'
+            : settings.gyroSteering
+              ? 'Tilt your phone left or right to lean the motorcycle. Brake moves to left thumb, Gas stays on right.'
+              : 'Steer with on-screen arrows or switch to Gyroscope Tilt on your phone.'}
+        </p>
+      </section>
+
+      {/* Graphics Quality Presets */}
+      <section className="pt-4 border-t border-white/10">
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-semibold text-white">Graphics Quality</h3>
           <span className="text-xs text-slate-400">
