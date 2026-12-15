@@ -10,7 +10,7 @@ export type BikeCategory = 'superbike' | 'naked' | 'adventure' | 'cafe_racer' | 
 
 export type PaintFinish = 'gloss' | 'metallic' | 'matte';
 
-export type GameMode = 'title' | 'riding' | 'paused' | 'garage' | 'vista';
+export type GameMode = 'title' | 'riding' | 'paused' | 'garage' | 'vista' | 'book';
 
 export type PoiType = 'gas_station' | 'cafe' | 'viewpoint' | 'village' | 'tunnel' | 'bridge';
 
@@ -128,6 +128,7 @@ export interface TelemetryData {
   isInTunnel: boolean;
   currentZone: string;
   nearbyPoi: WorldPOI | null;
+  nearBook?: boolean;
   distanceTraveledKm: number;
   timeOfDay: number;
   weather: WeatherType;

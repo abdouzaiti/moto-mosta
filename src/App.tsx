@@ -13,6 +13,7 @@ import type {
 import type { GameEngine } from './game/engine/GameEngine';
 import { useFullscreen } from './hooks/useFullscreen';
 import { useGyroSteering } from './hooks/useGyroSteering';
+import { BookReaderModal } from './ui/book/BookReaderModal';
 import { GarageOverlay } from './ui/garage/GarageOverlay';
 import { MinimapHUD } from './ui/hud/MinimapHUD';
 import { MobileControls } from './ui/hud/MobileControls';
@@ -345,6 +346,11 @@ export default function App() {
           onChange={handleCustomizationChange}
           onExit={() => engineRef.current?.setGameMode('riding')}
         />
+      )}
+
+      {/* Interactive Physical 3D Arabic Book Reader ("الجريمة والعقاب — دوستويفسكي") */}
+      {gameMode === 'book' && (
+        <BookReaderModal onClose={() => engineRef.current?.setGameMode('riding')} />
       )}
 
       {/* 3-Line Menu: Quick Ride Actions, Parameters (with Gyroscope), Destinations & Controls */}

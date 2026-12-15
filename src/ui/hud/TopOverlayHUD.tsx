@@ -43,8 +43,33 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
         </div>
       )}
 
+      {/* Interactive Book Prompt when parked near Dostoevsky's book on the 3rd bench */}
+      {gameMode === 'riding' && telemetry.nearBook && (
+        <div className="fixed bottom-28 [@media(max-height:540px)]:bottom-20 sm:bottom-10 left-1/2 -translate-x-1/2 z-20">
+          <button
+            type="button"
+            onClick={onInteract}
+            className="flex items-center gap-3 px-4 py-2 rounded-lg bg-[#0d0a09]/92 hover:bg-[#1a1412] border border-red-500/50 text-left transition-colors cursor-pointer shadow-xl"
+          >
+            <img
+              src="/assets/aistudio/image_bee59f14.png"
+              alt="الجريمة والعقاب"
+              className="w-7 h-10 object-cover rounded-[2px] border border-white/15 shrink-0"
+            />
+            <div className="flex flex-col" dir="rtl">
+              <span className="text-xs font-bold text-amber-100 whitespace-nowrap font-arabic-book">
+                الجريمة والعِقاب — دوستويفسكي
+              </span>
+              <span className="text-[11px] text-stone-300 whitespace-nowrap">
+                انقر على الكتاب أو اضغط E للقراءة
+              </span>
+            </div>
+          </button>
+        </div>
+      )}
+
       {/* Interactive POI Prompt (Gas Station, Roadside Cafe, Scenic Overlook) */}
-      {gameMode === 'riding' && telemetry.nearbyPoi && telemetry.nearbyPoi.actionLabel && (
+      {gameMode === 'riding' && !telemetry.nearBook && telemetry.nearbyPoi && telemetry.nearbyPoi.actionLabel && (
         <div className="fixed bottom-28 [@media(max-height:540px)]:bottom-20 sm:bottom-10 left-1/2 -translate-x-1/2 z-20">
           <button
             type="button"

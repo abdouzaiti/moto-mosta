@@ -11,6 +11,8 @@ import type { TerrainSystem } from './TerrainSystem';
 
 export class WorldObjects {
   public readonly group = new THREE.Group();
+  public interactiveBookTarget: THREE.Object3D | null = null;
+  public interactiveBookWorldPos: THREE.Vector3 | null = null;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -66,6 +68,8 @@ export class WorldObjects {
   ): void {
     const built = buildCoastalLinkRoad(roadNetwork, terrain, textures, rapier, 8);
     this.coastalLinkRoad = built;
+    this.interactiveBookTarget = built.interactiveBookTarget;
+    this.interactiveBookWorldPos = built.interactiveBookWorldPos;
     this.group.add(built.group);
     this.nightEmissiveMaterials.push(...built.nightEmissives);
     this.nightPointLights.push(...built.nightLights);

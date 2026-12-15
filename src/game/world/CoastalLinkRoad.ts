@@ -9,6 +9,8 @@ export interface CoastalLinkAssets {
   group: THREE.Group;
   nightEmissives: THREE.MeshStandardMaterial[];
   nightLights: THREE.PointLight[];
+  interactiveBookTarget: THREE.Object3D | null;
+  interactiveBookWorldPos: THREE.Vector3 | null;
   dispose: () => void;
 }
 
@@ -484,6 +486,8 @@ export function buildCoastalLinkRoad(
       group,
       nightEmissives,
       nightLights,
+      interactiveBookTarget: null,
+      interactiveBookWorldPos: null,
       dispose: () => {
         geometries.forEach((g) => g.dispose());
         materials.forEach((m) => m.dispose());
@@ -1229,7 +1233,438 @@ export function buildCoastalLinkRoad(
   const binGeo = trackGeo(new THREE.BoxGeometry(0.68, 1.05, 0.68));
   const binLidGeo = trackGeo(new THREE.BoxGeometry(0.74, 0.14, 0.74));
 
-  for (const pk of miniParkings) {
+  // =========================================================================
+  // 4B. ORNATE CAST-IRON & HONEY-WOOD ALGERIAN PARK BENCHES
+  //     (Varnished golden-orange wood slats, gloss black scrolled cast-iron
+  //     armrests & curved claw legs, silver carriage bolts & center support leg)
+  // =========================================================================
+  const createBenchWoodTexture = (): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const rand = createSeededRandom(27881);
+
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, 128);
+    baseGrad.addColorStop(0, '#e89b42');
+    baseGrad.addColorStop(0.5, '#de882d');
+    baseGrad.addColorStop(1, '#cf7924');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Subtle longitudinal varnished pine wood grain lines
+    for (let i = 0; i < 95; i++) {
+      const y = rand() * 128;
+      const h = 1 + rand() * 2.5;
+      const dark = rand() > 0.35;
+      ctx.fillStyle = dark
+        ? `rgba(128, 58, 12, ${0.06 + rand() * 0.12})`
+        : `rgba(255, 214, 148, ${0.08 + rand() * 0.10})`;
+      ctx.fillRect(0, y, 256, h);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  };
+
+  const benchWoodTex = trackTex(createBenchWoodTexture());
+  const benchWoodMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      map: benchWoodTex,
+      roughness: 0.28,
+      metalness: 0.04,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.22,
+    }),
+  );
+  const castIronMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0d1014,
+      metalness: 0.72,
+      roughness: 0.22,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.16,
+    }),
+  );
+  const boltSilverMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdce4ee,
+      metalness: 0.92,
+      roughness: 0.18,
+    }),
+  );
+
+  // Shared geometries for the ornate park bench (local X = length 1.72m, +Z = seat front, +Y = up from y=0)
+  const slatGeo = trackGeo(new THREE.BoxGeometry(1.68, 0.022, 0.072));
+  const boltGeo = trackGeo(new THREE.SphereGeometry(0.0085, 6, 6));
+  const footPadGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.046, 0.024, 8));
+  const centerLegGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.40, 0.032));
+  const centerFootGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.018, 0.12));
+  const centerSeatBarGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.016, 0.42));
+  const centerBackBarGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.42, 0.016));
+  const scrollRingLgGeo = trackGeo(new THREE.TorusGeometry(0.048, 0.0095, 8, 18));
+  scrollRingLgGeo.rotateY(Math.PI / 2);
+  const scrollRingSmGeo = trackGeo(new THREE.TorusGeometry(0.030, 0.008, 8, 16));
+  scrollRingSmGeo.rotateY(Math.PI / 2);
+  const medallionGeo = trackGeo(new THREE.TorusGeometry(0.024, 0.008, 8, 14));
+  medallionGeo.rotateY(Math.PI / 2);
+
+  const mkTube = (pts: [number, number, number][], radius: number, segs = 18) => {
+    const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    return trackGeo(new THREE.TubeGeometry(curve, segs, radius, 8, false));
+  };
+
+  // Ornate cast-iron side frame curves (built in YZ plane at x=0, reused for both x=-0.76 and x=+0.76)
+  const frontLegGeo = mkTube(
+    [
+      [0, 0.02, 0.25],
+      [0, 0.16, 0.21],
+      [0, 0.29, 0.13],
+      [0, 0.39, 0.17],
+    ],
+    0.017,
+    14,
+  );
+  const rearLegGeo = mkTube(
+    [
+      [0, 0.02, -0.25],
+      [0, 0.15, -0.20],
+      [0, 0.28, -0.10],
+      [0, 0.38, -0.14],
+    ],
+    0.017,
+    14,
+  );
+  const lowerArchGeo = mkTube(
+    [
+      [0, 0.23, 0.18],
+      [0, 0.27, 0.02],
+      [0, 0.23, -0.17],
+    ],
+    0.014,
+    12,
+  );
+  const seatBackRailGeo = mkTube(
+    [
+      [0, 0.39, 0.26],
+      [0, 0.415, 0.13],
+      [0, 0.395, -0.02],
+      [0, 0.385, -0.14],
+      [0, 0.47, -0.18],
+      [0, 0.66, -0.24],
+      [0, 0.85, -0.305],
+    ],
+    0.016,
+    22,
+  );
+  const armrestLoopGeo = mkTube(
+    [
+      [0, 0.62, -0.22],
+      [0, 0.635, -0.04],
+      [0, 0.615, 0.11],
+      [0, 0.54, 0.195],
+      [0, 0.44, 0.185],
+      [0, 0.40, 0.12],
+    ],
+    0.013,
+    20,
+  );
+  const innerScrollCurveGeo = mkTube(
+    [
+      [0, 0.42, 0.08],
+      [0, 0.51, 0.02],
+      [0, 0.57, -0.09],
+      [0, 0.46, -0.14],
+    ],
+    0.0095,
+    14,
+  );
+
+  // Exact slat placements (5 seat slats + 5 backrest slats matching the photo's warm wooden contour)
+  const seatSlats: { y: number; z: number; rx: number }[] = [
+    { y: 0.412, z: 0.225, rx: 0.24 },
+    { y: 0.428, z: 0.142, rx: 0.05 },
+    { y: 0.424, z: 0.056, rx: -0.04 },
+    { y: 0.416, z: -0.028, rx: -0.08 },
+    { y: 0.408, z: -0.110, rx: -0.12 },
+  ];
+  const backSlats: { y: number; z: number; rx: number }[] = [
+    { y: 0.505, z: -0.174, rx: 1.24 },
+    { y: 0.586, z: -0.202, rx: 1.24 },
+    { y: 0.668, z: -0.230, rx: 1.24 },
+    { y: 0.750, z: -0.258, rx: 1.24 },
+    { y: 0.832, z: -0.286, rx: 1.24 },
+  ];
+
+  const createOrnateParkBench = (): THREE.Group => {
+    const bench = new THREE.Group();
+
+    // 5 contoured honey-wood seat slats + 5 tilted backrest slats + gleaming silver carriage bolts
+    for (const sl of [...seatSlats, ...backSlats]) {
+      const slatMesh = new THREE.Mesh(slatGeo, benchWoodMat);
+      slatMesh.position.set(0, sl.y, sl.z);
+      slatMesh.rotation.x = sl.rx;
+      slatMesh.castShadow = true;
+      slatMesh.receiveShadow = true;
+      bench.add(slatMesh);
+
+      for (const sx of [-0.76, 0.76]) {
+        const bolt = new THREE.Mesh(boltGeo, boltSilverMat);
+        // Offset bolt slightly onto the top/front face of each slat
+        const isBack = sl.rx > 0.5;
+        bolt.position.set(sx, sl.y + (isBack ? 0.004 : 0.012), sl.z + (isBack ? 0.012 : 0.002));
+        bolt.scale.set(1, 0.6, 1);
+        bench.add(bolt);
+      }
+    }
+
+    // Left & Right ornate gloss-black cast-iron scrolled side frames
+    for (const sx of [-0.76, 0.76]) {
+      const sideFrame = new THREE.Group();
+      sideFrame.position.x = sx;
+
+      const fLeg = new THREE.Mesh(frontLegGeo, castIronMat);
+      fLeg.castShadow = true;
+      sideFrame.add(fLeg);
+
+      const rLeg = new THREE.Mesh(rearLegGeo, castIronMat);
+      rLeg.castShadow = true;
+      sideFrame.add(rLeg);
+
+      const arch = new THREE.Mesh(lowerArchGeo, castIronMat);
+      sideFrame.add(arch);
+
+      const spine = new THREE.Mesh(seatBackRailGeo, castIronMat);
+      spine.castShadow = true;
+      sideFrame.add(spine);
+
+      const armLoop = new THREE.Mesh(armrestLoopGeo, castIronMat);
+      armLoop.castShadow = true;
+      sideFrame.add(armLoop);
+
+      const innerScroll = new THREE.Mesh(innerScrollCurveGeo, castIronMat);
+      sideFrame.add(innerScroll);
+
+      // Ornate wrought-iron spiral scroll rings inside the armrest loop
+      const ringLg = new THREE.Mesh(scrollRingLgGeo, castIronMat);
+      ringLg.position.set(0, 0.525, 0.11);
+      sideFrame.add(ringLg);
+
+      const ringSm = new THREE.Mesh(scrollRingSmGeo, castIronMat);
+      ringSm.position.set(0, 0.475, -0.025);
+      sideFrame.add(ringSm);
+
+      // Decorative scroll medallions at front seat tip & top of backrest
+      const frontMed = new THREE.Mesh(medallionGeo, castIronMat);
+      frontMed.position.set(0, 0.39, 0.27);
+      sideFrame.add(frontMed);
+
+      const topMed = new THREE.Mesh(medallionGeo, castIronMat);
+      topMed.position.set(0, 0.855, -0.312);
+      sideFrame.add(topMed);
+
+      // Flared cast-iron claw feet resting flush at y = 0
+      const frontFoot = new THREE.Mesh(footPadGeo, castIronMat);
+      frontFoot.position.set(0, 0.012, 0.25);
+      sideFrame.add(frontFoot);
+
+      const rearFoot = new THREE.Mesh(footPadGeo, castIronMat);
+      rearFoot.position.set(0, 0.012, -0.25);
+      sideFrame.add(rearFoot);
+
+      bench.add(sideFrame);
+    }
+
+    // Center black metal support leg & under-seat / backrest stiffener straps (matches photo)
+    const cLeg = new THREE.Mesh(centerLegGeo, castIronMat);
+    cLeg.position.set(0, 0.20, 0.02);
+    cLeg.castShadow = true;
+    bench.add(cLeg);
+
+    const cFoot = new THREE.Mesh(centerFootGeo, castIronMat);
+    cFoot.position.set(0, 0.009, 0.02);
+    bench.add(cFoot);
+
+    const cSeatBar = new THREE.Mesh(centerSeatBarGeo, castIronMat);
+    cSeatBar.position.set(0, 0.395, 0.04);
+    bench.add(cSeatBar);
+
+    const cBackBar = new THREE.Mesh(centerBackBarGeo, castIronMat);
+    cBackBar.position.set(0, 0.65, -0.242);
+    cBackBar.rotation.x = -0.33;
+    bench.add(cBackBar);
+
+    return bench;
+  };
+
+  let interactiveBookTarget: THREE.Object3D | null = null;
+  let interactiveBookWorldPos: THREE.Vector3 | null = null;
+
+  // Build textured 3D hardcover copy of Dostoevsky's "الجريمة والعقاب" (Crime and Punishment)
+  const createDostoevskyBook = (): { bookGroup: THREE.Group; hitTarget: THREE.Object3D } => {
+    const bookGroup = new THREE.Group();
+    bookGroup.name = 'CrimeAndPunishmentBook';
+
+    const coverTex = new THREE.TextureLoader().load('/assets/aistudio/image_bee59f14.png');
+    coverTex.colorSpace = THREE.SRGBColorSpace;
+    coverTex.anisotropy = maxAnisotropy;
+    ownedTextures.push(coverTex);
+
+    // Striated cream paper edge texture for realistic stacked pages
+    const pageEdgeCanvas = document.createElement('canvas');
+    pageEdgeCanvas.width = 128;
+    pageEdgeCanvas.height = 128;
+    const pctx = pageEdgeCanvas.getContext('2d');
+    if (pctx) {
+      pctx.fillStyle = '#efe5cf';
+      pctx.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 2) {
+        pctx.fillStyle = y % 4 === 0 ? 'rgba(130,104,70,0.22)' : 'rgba(255,250,240,0.35)';
+        pctx.fillRect(0, y, 128, 1);
+      }
+    }
+    const pageEdgeTex = new THREE.CanvasTexture(pageEdgeCanvas);
+    pageEdgeTex.colorSpace = THREE.SRGBColorSpace;
+    pageEdgeTex.wrapS = THREE.RepeatWrapping;
+    pageEdgeTex.wrapT = THREE.RepeatWrapping;
+    ownedTextures.push(pageEdgeTex);
+
+    const hardcoverMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x111114,
+        roughness: 0.62,
+        metalness: 0.06,
+      }),
+    );
+    const coverArtMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: coverTex,
+        roughness: 0.42,
+        metalness: 0.04,
+      }),
+    );
+    const pageBlockMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: pageEdgeTex,
+        color: 0xf4ead5,
+        roughness: 0.88,
+        metalness: 0.0,
+      }),
+    );
+    const goldBandMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd4a94a,
+        roughness: 0.34,
+        metalness: 0.72,
+      }),
+    );
+    const ribbonMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x9b1b26,
+        roughness: 0.55,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    const bookW = 0.24;
+    const bookL = 0.34;
+    const bookH = 0.048;
+
+    // Bottom hardcover board
+    const backBoard = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bookW, 0.005, bookL)),
+      hardcoverMat,
+    );
+    backBoard.position.y = 0.0025;
+    backBoard.castShadow = true;
+    backBoard.receiveShadow = true;
+    bookGroup.add(backBoard);
+
+    // Cream stacked paper block slightly inset from hardcover boards
+    const pageBlock = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bookW - 0.014, bookH - 0.01, bookL - 0.016)),
+      pageBlockMat,
+    );
+    pageBlock.position.set(-0.004, bookH * 0.5, 0);
+    pageBlock.castShadow = true;
+    pageBlock.receiveShadow = true;
+    bookGroup.add(pageBlock);
+
+    // Top hardcover board
+    const frontBoard = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bookW, 0.005, bookL)),
+      hardcoverMat,
+    );
+    frontBoard.position.y = bookH - 0.0025;
+    frontBoard.castShadow = true;
+    frontBoard.receiveShadow = true;
+    bookGroup.add(frontBoard);
+
+    // Front cover jacket artwork (Dostoevsky "الجريمة والعقاب")
+    const coverArtGeo = trackGeo(new THREE.PlaneGeometry(bookW - 0.004, bookL - 0.004));
+    coverArtGeo.rotateX(-Math.PI / 2);
+    const coverArt = new THREE.Mesh(coverArtGeo, coverArtMat);
+    coverArt.position.y = bookH + 0.0005;
+    coverArt.receiveShadow = true;
+    bookGroup.add(coverArt);
+
+    // Rounded Arabic RTL spine along the RIGHT (+X) edge with embossed gold foil bands
+    const spineGeo = trackGeo(
+      new THREE.CylinderGeometry(bookH * 0.52, bookH * 0.52, bookL, 12, 1, false, 0, Math.PI),
+    );
+    spineGeo.rotateX(Math.PI / 2);
+    const spine = new THREE.Mesh(spineGeo, hardcoverMat);
+    spine.position.set(bookW * 0.5 - 0.002, bookH * 0.5, 0);
+    spine.castShadow = true;
+    bookGroup.add(spine);
+
+    for (const bandZ of [-0.125, -0.108, 0.108, 0.125]) {
+      const bandGeo = trackGeo(
+        new THREE.CylinderGeometry(bookH * 0.535, bookH * 0.535, 0.005, 12, 1, true, 0, Math.PI),
+      );
+      bandGeo.rotateX(Math.PI / 2);
+      const band = new THREE.Mesh(bandGeo, goldBandMat);
+      band.position.set(bookW * 0.5 - 0.002, bookH * 0.5, bandZ);
+      bookGroup.add(band);
+    }
+
+    // Crimson silk bookmark ribbon peeking out from the bottom page edge
+    const ribbonShape = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.015, bookH * 0.45, bookL * 0.46),
+      new THREE.Vector3(0.022, bookH * 0.25, bookL * 0.56),
+      new THREE.Vector3(0.032, 0.004, bookL * 0.65),
+    ]);
+    const ribbonTube = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(ribbonShape, 8, 0.0055, 4, false)),
+      ribbonMat,
+    );
+    ribbonTube.scale.set(1.6, 0.35, 1);
+    bookGroup.add(ribbonTube);
+
+    // Generous invisible raycast hitbox for effortless PC click & mobile tap
+    const hitMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    const hitBox = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.56, 0.34, 0.64)),
+      hitMat,
+    );
+    hitBox.position.set(0, 0.12, 0);
+    hitBox.name = 'CrimeAndPunishmentHitbox';
+    bookGroup.add(hitBox);
+
+    return { bookGroup, hitTarget: bookGroup };
+  };
+
+  miniParkings.forEach((pk, pkIndex) => {
     const pkGroup = new THREE.Group();
     pkGroup.position.set(pk.centerX, pk.centerY, pk.centerZ);
     pkGroup.rotation.y = pk.yaw;
@@ -1311,7 +1746,41 @@ export function buildCoastalLinkRoad(
       pkGroup.add(lid);
     }
 
+    // 5. Ornate Cast-Iron & Honey-Wood Park Benches along the seaside promenade & stone island
+    // Facing straight out toward the Mediterranean Sea & Sunset (-X in pkGroup => rotation.y = -Math.PI / 2)
+    const seaBenchZs = [-13.2, -4.4, 4.4, 13.2];
+    seaBenchZs.forEach((benchZ, benchIdx) => {
+      const bench = createOrnateParkBench();
+      bench.position.set(-pk.bayDepth * 0.5 - 1.38, 0.22, benchZ);
+      bench.rotation.y = -Math.PI / 2;
+
+      // Place Dostoevsky's "الجريمة والعقاب" resting naturally on the 3rd sea-facing chair of the 1st parking
+      if (pkIndex === 0 && benchIdx === 2) {
+        const { bookGroup, hitTarget } = createDostoevskyBook();
+        // Seated flush on the honey-wood slats, angled naturally so cover faces up toward rider & sea view
+        bookGroup.position.set(0.22, 0.436, 0.06);
+        bookGroup.rotation.set(-0.04, Math.PI + 0.24, 0);
+        bench.add(bookGroup);
+        interactiveBookTarget = hitTarget;
+      }
+
+      pkGroup.add(bench);
+    });
+    for (const islandBenchZ of [-3.2, 3.2]) {
+      const bench = createOrnateParkBench();
+      bench.position.set(islandX - 0.15, 0.26, islandBenchZ);
+      bench.rotation.y = -Math.PI / 2;
+      pkGroup.add(bench);
+    }
+
     group.add(pkGroup);
+  });
+
+  const bookTarget = interactiveBookTarget as THREE.Object3D | null;
+  if (bookTarget) {
+    group.updateMatrixWorld(true);
+    interactiveBookWorldPos = new THREE.Vector3();
+    bookTarget.getWorldPosition(interactiveBookWorldPos);
   }
 
   // =========================================================================
@@ -1441,6 +1910,8 @@ export function buildCoastalLinkRoad(
     group,
     nightEmissives,
     nightLights,
+    interactiveBookTarget,
+    interactiveBookWorldPos,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

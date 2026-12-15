@@ -72,6 +72,13 @@ export class GameEngine {
   private readonly mirrorCamUp = new THREE.Vector3();
   private mirrorFrameCounter = 0;
 
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private pointerDownClientX = 0;
+  private pointerDownClientY = 0;
+  private pointerDownId: number | null = null;
+  private hoverBookCheckTimer = 0;
+
   private bikeRig: BuiltMotorcycleRig;
   private riderRig: BuiltRiderRig;
   private settings: GameSettings;
@@ -204,7 +211,12 @@ export class GameEngine {
       onTogglePause: () => {
         if (this.gameMode === 'riding') {
           this.setGameMode('paused');
-        } else if (this.gameMode === 'paused' || this.gameMode === 'garage' || this.gameMode === 'vista') {
+        } else if (
+          this.gameMode === 'paused' ||
+          this.gameMode === 'garage' ||
+          this.gameMode === 'vista' ||
+          this.gameMode === 'book'
+        ) {
           this.setGameMode('riding');
         }
       },
@@ -348,12 +360,32 @@ export class GameEngine {
     this.callbacks.onNotification('Motorcycle returned to road');
   }
 
+  public isNearInteractiveBook(): boolean {
+    const pos = this.worldObjects.interactiveBookWorldPos;
+    if (!pos) return false;
+    const s = this.controller.state;
+    return Math.hypot(s.x - pos.x, s.z - pos.z) <= 11.5;
+  }
+
+  public openBook(): void {
+    this.inputManager.clearAll();
+    this.cameraController.onPointerUp();
+    this.controller.state.vx *= 0.1;
+    this.controller.state.vz *= 0.1;
+    this.setGameMode('book');
+  }
+
   public handleInteract(): void {
-    if (this.gameMode === 'vista') {
+    if (this.gameMode === 'vista' || this.gameMode === 'book') {
       this.setGameMode('riding');
       return;
     }
     if (this.gameMode !== 'riding') return;
+
+    if (this.isNearInteractiveBook()) {
+      this.openBook();
+      return;
+    }
 
     const s = this.controller.state;
     const poi = this.roadNetwork.findNearbyPoi(s.x, s.z);
@@ -384,28 +416,74 @@ export class GameEngine {
     this.callbacks.onWebGLContextLost?.();
   };
 
+  private raycastInteractiveBook(clientX: number, clientY: number): boolean {
+    const target = this.worldObjects.interactiveBookTarget;
+    if (!target) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObject(target, true);
+    return hits.length > 0 && hits[0].distance < 95;
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
-    if (this.gameMode === 'paused') return;
+    if (this.gameMode === 'paused' || this.gameMode === 'book') return;
     // Allow left-click, right-click, or touch drag anywhere on the 3D viewport
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    this.pointerDownClientX = e.clientX;
+    this.pointerDownClientY = e.clientY;
+    this.pointerDownId = e.pointerId;
     this.cameraController.onPointerDown(e.pointerId, e.clientX, e.clientY);
     this.renderer.domElement.style.cursor = 'grabbing';
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (this.gameMode === 'paused') return;
+    if (this.gameMode === 'paused' || this.gameMode === 'book') return;
     this.cameraController.onPointerMove(e.pointerId, e.clientX, e.clientY, this.gameMode);
+
+    // Subtle pointer cursor feedback when hovering Dostoevsky's book on desktop
+    if (
+      !this.cameraController.dragging &&
+      e.pointerType === 'mouse' &&
+      (this.gameMode === 'riding' || this.gameMode === 'vista')
+    ) {
+      const now = performance.now();
+      if (now - this.hoverBookCheckTimer > 70) {
+        this.hoverBookCheckTimer = now;
+        this.renderer.domElement.style.cursor = this.raycastInteractiveBook(e.clientX, e.clientY)
+          ? 'pointer'
+          : 'grab';
+      }
+    }
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
+    const wasTapOrClick =
+      this.pointerDownId === e.pointerId &&
+      Math.hypot(e.clientX - this.pointerDownClientX, e.clientY - this.pointerDownClientY) < 10;
+
+    if (this.pointerDownId === e.pointerId) {
+      this.pointerDownId = null;
+    }
+
     this.cameraController.onPointerUp(e.pointerId);
     if (!this.cameraController.dragging) {
       this.renderer.domElement.style.cursor = 'grab';
     }
+
+    if (
+      wasTapOrClick &&
+      (this.gameMode === 'riding' || this.gameMode === 'vista') &&
+      this.raycastInteractiveBook(e.clientX, e.clientY)
+    ) {
+      this.openBook();
+    }
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    if (this.gameMode === 'paused') return;
+    if (this.gameMode === 'paused' || this.gameMode === 'book') return;
     e.preventDefault();
     this.cameraController.onWheel(e.deltaY, this.gameMode);
   };
@@ -465,7 +543,7 @@ export class GameEngine {
     }
 
     // Dynamic Day/Night Cycle progression when enabled
-    if (this.settings.autoTimeCycle && this.gameMode !== 'paused') {
+    if (this.settings.autoTimeCycle && this.gameMode !== 'paused' && this.gameMode !== 'book') {
       this.settings.timeOfDay = (this.settings.timeOfDay + dt * 0.18) % 24;
     }
 
@@ -538,15 +616,17 @@ export class GameEngine {
     this.riderRig.updateFromPhysics(s);
     this.bikeRig.root.updateMatrixWorld(true);
 
-    // Update Camera
-    this.cameraController.update(
-      dt,
-      this.camera,
-      s,
-      this.gameMode,
-      (x, z) => this.terrain.sampleGround(x, z).height,
-      this.bikeRig.chassisGroup.matrixWorld,
-    );
+    // Update Camera (hold current scenic frame gently while reading Dostoevsky's book)
+    if (this.gameMode !== 'book') {
+      this.cameraController.update(
+        dt,
+        this.camera,
+        s,
+        this.gameMode,
+        (x, z) => this.terrain.sampleGround(x, z).height,
+        this.bikeRig.chassisGroup.matrixWorld,
+      );
+    }
 
     // Update Procedural Audio
     this.audioEngine.update(
@@ -554,7 +634,7 @@ export class GameEngine {
       this.controller.spec,
       this.settings.weather,
       this.cameraController.mode,
-      this.gameMode === 'paused' || this.gameMode === 'title',
+      this.gameMode === 'paused' || this.gameMode === 'title' || this.gameMode === 'book',
     );
 
     // Update live rear-view mirror reflection pass (every 2nd frame on GPU, 6th on software GL)
@@ -600,6 +680,7 @@ export class GameEngine {
         isInTunnel: s.isInTunnel,
         currentZone: s.currentZone,
         nearbyPoi,
+        nearBook: this.isNearInteractiveBook(),
         distanceTraveledKm: s.distanceTraveledKm,
         timeOfDay: this.settings.timeOfDay,
         weather: this.settings.weather,
