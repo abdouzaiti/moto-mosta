@@ -14,6 +14,8 @@ export type GameMode = 'title' | 'riding' | 'paused' | 'garage' | 'vista' | 'boo
 
 export type PoiType = 'gas_station' | 'cafe' | 'viewpoint' | 'village' | 'tunnel' | 'bridge';
 
+export type TurnSignalMode = 'off' | 'left' | 'right' | 'hazard';
+
 export interface GraphicsPreset {
   id: GraphicsPresetId;
   label: string;
@@ -133,5 +135,7 @@ export interface TelemetryData {
   timeOfDay: number;
   weather: WeatherType;
   cameraMode: CameraMode;
+  turnSignal: TurnSignalMode;
+  turnSignalLit: boolean;
   fps: number;
 }

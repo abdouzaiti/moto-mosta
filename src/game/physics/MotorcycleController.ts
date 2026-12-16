@@ -1,4 +1,4 @@
-import type { ControlInput, MotorcycleSpec, WeatherType } from '../../config/types';
+import type { ControlInput, MotorcycleSpec, TurnSignalMode, WeatherType } from '../../config/types';
 import { clamp, damp, normalizeAngle } from '../../utils/math';
 import type { RoadNetwork } from '../world/RoadNetwork';
 import type { RapierPhysicsWorld } from './RapierPhysicsWorld';
@@ -39,6 +39,8 @@ export interface MotorcyclePhysicsState {
   isInTunnel: boolean;
   currentZone: string;
   distanceTraveledKm: number;
+  turnSignal: TurnSignalMode;
+  turnSignalLit: boolean;
 }
 
 const GRAVITY = 9.81;
@@ -56,6 +58,10 @@ export class MotorcycleController {
   private frontSuspVel = 0;
   private rearSuspVel = 0;
   private lastGroundY = 10.5;
+  private turnSignalPhase = 0;
+  private signalSteerCommitted = false;
+  private signalStraightTimer = 0;
+  private stopHoldTimer = 0;
 
   constructor(
     spec: MotorcycleSpec,
@@ -92,12 +98,24 @@ export class MotorcycleController {
       isInTunnel: false,
       currentZone: 'Entrée Salamandre · صلامندر',
       distanceTraveledKm: initialOdometerKm,
+      turnSignal: 'off',
+      turnSignalLit: false,
     };
   }
 
   public setSpec(spec: MotorcycleSpec): void {
     this.spec = spec;
     this.state.rpm = clamp(this.state.rpm, spec.idleRpm, spec.maxRpm);
+  }
+
+  public toggleTurnSignal(target: 'left' | 'right' | 'hazard'): TurnSignalMode {
+    const next: TurnSignalMode = this.state.turnSignal === target ? 'off' : target;
+    this.state.turnSignal = next;
+    this.turnSignalPhase = 0;
+    this.signalSteerCommitted = false;
+    this.signalStraightTimer = 0;
+    this.state.turnSignalLit = next !== 'off';
+    return next;
   }
 
   public refuel(): void {
@@ -120,6 +138,9 @@ export class MotorcycleController {
     this.state.rpm = this.spec.idleRpm;
     this.yawRate = 0;
     this.leanVelocity = 0;
+    this.frontSuspVel = 0;
+    this.rearSuspVel = 0;
+    this.stopHoldTimer = 0;
     this.lastGroundY = y;
   }
 
@@ -240,33 +261,61 @@ export class MotorcycleController {
         ? 1.15 + (s.rpm / this.spec.redlineRpm) * 1.4
         : 0;
 
-    // Aerodynamic drag & rolling resistance
+    // Aerodynamic drag & smooth rolling resistance (zero discontinuity near 0 m/s)
     const aeroDrag = 0.00052 * forwardSpeed * Math.abs(forwardSpeed);
-    const rollingDrag = rollingCoeff * GRAVITY * Math.sign(forwardSpeed);
+    const rollingDrag = rollingCoeff * GRAVITY * clamp(forwardSpeed / 0.45, -1, 1);
 
-    // Terrain slope gravity along heading
-    const aheadGround = sampleGround(s.x + fwdX * 1.5, s.z + fwdZ * 1.5);
-    const behindGround = sampleGround(s.x - fwdX * 1.5, s.z - fwdZ * 1.5);
-    const slopeAngle = Math.atan2(aheadGround.height - behindGround.height, 3.0);
-    const slopeAccel = -GRAVITY * Math.sin(slopeAngle) * (road.isBridge ? 0.35 : 0.85);
+    // Terrain slope gravity along heading (wider baseline avoids polygon micro-jitter)
+    const aheadGround = sampleGround(s.x + fwdX * 1.9, s.z + fwdZ * 1.9);
+    const behindGround = sampleGround(s.x - fwdX * 1.9, s.z - fwdZ * 1.9);
+    const slopeAngle = Math.atan2(aheadGround.height - behindGround.height, 3.8);
+    const isParkedOrStopped =
+      Math.abs(forwardSpeed) < 0.18 && s.throttleApplied < 0.03 && !input.handbrake;
+    const rawSlopeAccel = -GRAVITY * Math.sin(slopeAngle) * (road.isBridge ? 0.35 : 0.85);
+    const slopeAccel = isParkedOrStopped && Math.abs(slopeAngle) < 0.22 ? 0 : rawSlopeAccel;
 
-    // Braking & slow reverse-walk when stopped
+    // Braking, rock-solid stationary hold, & gentle foot-walk reverse after holding brake at 0
     let brakeAccel = 0;
-    if (s.brakeApplied > 0.02) {
-      if (forwardSpeed > 0.35) {
-        const absGrip = clamp(surfaceGrip, 0.5, 1.25) * tractionCircle;
-        brakeAccel = -s.brakeApplied * (13.8 * absGrip + (input.handbrake ? 4.0 : 0));
-      } else if (s.throttleApplied < 0.05) {
-        // Gentle foot-walk reverse up to -6 km/h so player can back out of parking spots
-        forwardSpeed = damp(forwardSpeed, -1.7 * s.brakeApplied, 5, safeDt);
+    if (s.throttleApplied > 0.05 || forwardSpeed > 0.65) {
+      this.stopHoldTimer = 0;
+    }
+
+    if (input.handbrake) {
+      if (Math.abs(forwardSpeed) > 0.15) {
+        brakeAccel = -Math.sign(forwardSpeed) * 16.5;
+      } else {
+        forwardSpeed = 0;
       }
+      this.stopHoldTimer = 0;
+    } else if (s.brakeApplied > 0.02) {
+      if (forwardSpeed > 0.28) {
+        const absGrip = clamp(surfaceGrip, 0.5, 1.25) * tractionCircle;
+        brakeAccel = -s.brakeApplied * (14.2 * absGrip);
+        this.stopHoldTimer = 0;
+      } else if (s.throttleApplied < 0.05) {
+        // Hold bike cleanly planted at 0 m/s for ~0.42s before engaging foot-walk reverse
+        if (forwardSpeed > -0.05 && this.stopHoldTimer < 0.42) {
+          forwardSpeed = damp(forwardSpeed, 0, 22, safeDt);
+          if (Math.abs(forwardSpeed) < 0.06) forwardSpeed = 0;
+          this.stopHoldTimer += safeDt;
+        } else {
+          // Gentle foot-walk reverse up to -6 km/h so player can back out of parking spots
+          forwardSpeed = damp(forwardSpeed, -1.7 * s.brakeApplied, 5, safeDt);
+        }
+      }
+    } else {
+      this.stopHoldTimer = 0;
     }
 
     const netLongitudinalAccel =
       driveAccel + brakeAccel + slopeAccel - aeroDrag - rollingDrag - engineBrake;
 
     forwardSpeed += netLongitudinalAccel * safeDt;
-    if (Math.abs(forwardSpeed) < 0.08 && s.throttleApplied < 0.02 && s.brakeApplied < 0.02) {
+    if (
+      Math.abs(forwardSpeed) < 0.14 &&
+      s.throttleApplied < 0.02 &&
+      (s.brakeApplied < 0.02 || this.stopHoldTimer < 0.42 || input.handbrake)
+    ) {
       forwardSpeed = 0;
     }
     forwardSpeed = clamp(forwardSpeed, -2.1, topSpeedMs * 1.03);
@@ -299,12 +348,17 @@ export class MotorcycleController {
       maxLeanRad,
     );
 
-    // Second-order spring-damper for authentic chassis roll inertia
+    // Critically-damped spring-damper for authentic chassis roll inertia (zero wobble when stopping)
+    const lowSpeedStopWeight = 1 - clamp(absSpeed / 2.6, 0, 1);
     const leanStiffness = 38;
-    const leanDamping = 10.5;
+    const leanDamping = 12.5 + lowSpeedStopWeight * 7.5;
     const leanForce = (physicalTargetLean - s.leanAngle) * leanStiffness - this.leanVelocity * leanDamping;
     this.leanVelocity += leanForce * safeDt;
     s.leanAngle = clamp(s.leanAngle + this.leanVelocity * safeDt, -maxLeanRad * 1.05, maxLeanRad * 1.05);
+    if (absSpeed < 0.1 && Math.abs(s.leanAngle) < 0.002 && Math.abs(this.leanVelocity) < 0.01) {
+      s.leanAngle = 0;
+      this.leanVelocity = 0;
+    }
 
     // Handlebar fork angle: direct steering at low speed, subtle counter-steer feel at high speed
     const lowSpeedFork = -this.smoothedSteer * 0.48 * (1 - leanSpeedFactor);
@@ -360,38 +414,44 @@ export class MotorcycleController {
     const groundDelta = targetY - this.lastGroundY;
     this.lastGroundY = targetY;
 
-    // Smooth vertical chassis follow with air/crest handling
-    if (s.y > targetY + 0.08) {
+    // Smooth vertical chassis follow (avoid false airborne hops on gentle downhill slopes)
+    if (s.y > targetY + 0.22) {
       s.vy -= GRAVITY * safeDt;
       s.y += s.vy * safeDt;
       if (s.y <= targetY) {
         s.y = targetY;
-        // Landing suspension compression impulse
-        this.frontSuspVel += clamp(-s.vy * 0.45, 0, 2.2);
-        this.rearSuspVel += clamp(-s.vy * 0.45, 0, 2.2);
+        this.frontSuspVel += clamp(-s.vy * 0.38, 0, 1.8);
+        this.rearSuspVel += clamp(-s.vy * 0.38, 0, 1.8);
         s.vy = 0;
       }
     } else {
-      s.y = damp(s.y, targetY, 26, safeDt);
+      s.y = damp(s.y, targetY, 32, safeDt);
       s.vy = Math.max(0, (targetY - s.y) / Math.max(safeDt, 0.01));
     }
 
-    // 9. Front & rear suspension dive/squat/bump spring-damper
-    const brakeDive = s.brakeApplied * clamp(absSpeed / 16, 0, 1) * 0.65;
-    const accelSquat = s.throttleApplied * clamp(driveAccel / 8, 0, 1) * 0.52;
-    const roadBump = clamp(groundDelta * 8.5, -0.35, 0.35) + (road.isOnRoad ? 0 : Math.sin(s.wheelSpinRad * 2.5) * 0.14);
+    // 9. Front & rear suspension dive/squat/bump spring-damper (critically damped when stopping)
+    const stopSmooth = clamp(absSpeed / 2.2, 0, 1);
+    const brakeDive = s.brakeApplied * clamp(absSpeed / 16, 0, 1) * 0.48;
+    const accelSquat = s.throttleApplied * clamp(driveAccel / 8, 0, 1) * 0.42;
+    const groundVertRate = clamp(groundDelta / Math.max(safeDt, 0.008), -3.5, 3.5);
+    const roadBump =
+      stopSmooth *
+      (road.isOnRoad
+        ? clamp(groundVertRate * 0.028, -0.06, 0.06)
+        : clamp(groundVertRate * 0.10, -0.22, 0.22) + Math.sin(s.wheelSpinRad * 2.5) * 0.08);
 
     const targetFrontSusp = clamp(brakeDive - accelSquat * 0.45 + roadBump, -0.85, 0.95);
     const targetRearSusp = clamp(accelSquat - brakeDive * 0.35 + roadBump * 0.85, -0.85, 0.95);
 
-    this.frontSuspVel += ((targetFrontSusp - s.suspensionFront) * 85 - this.frontSuspVel * 14) * safeDt;
-    this.rearSuspVel += ((targetRearSusp - s.suspensionRear) * 78 - this.rearSuspVel * 13) * safeDt;
+    const suspDamping = 15.5 + (1 - stopSmooth) * 6.5;
+    this.frontSuspVel += ((targetFrontSusp - s.suspensionFront) * 68 - this.frontSuspVel * suspDamping) * safeDt;
+    this.rearSuspVel += ((targetRearSusp - s.suspensionRear) * 64 - this.rearSuspVel * (suspDamping - 0.5)) * safeDt;
     s.suspensionFront = clamp(s.suspensionFront + this.frontSuspVel * safeDt, -1, 1);
     s.suspensionRear = clamp(s.suspensionRear + this.rearSuspVel * safeDt, -1, 1);
 
     // Pitch combines road slope + fork dive / rear squat
-    const suspensionPitch = (s.suspensionFront - s.suspensionRear) * 0.065;
-    s.pitch = damp(s.pitch, -slopeAngle + suspensionPitch, 10, safeDt);
+    const suspensionPitch = (s.suspensionFront - s.suspensionRear) * 0.045;
+    s.pitch = damp(s.pitch, -slopeAngle + suspensionPitch, 10.5, safeDt);
 
     // 10. Rider kinematics (body hang-off into turns + high-speed tuck)
     const targetRiderLean = clamp(s.leanAngle / maxLeanRad, -1, 1);
@@ -413,5 +473,30 @@ export class MotorcycleController {
     // Realistic gentle fuel burn (~6-10 L / 100km scaled lightly for rewarding gas station visits)
     const fuelBurnPerSec = (0.008 + s.throttleApplied * 0.055 + (s.rpm / this.spec.maxRpm) * 0.03) * (17 / this.spec.fuelCapacityLiters);
     s.fuelPercent = clamp(s.fuelPercent - fuelBurnPerSec * safeDt, 0, 100);
+
+    // 12. Turn signals (Clignotants) blink cadence & natural post-turn auto-cancel
+    if (s.turnSignal !== 'off') {
+      this.turnSignalPhase += safeDt;
+      s.turnSignalLit = Math.floor(this.turnSignalPhase * 2.8) % 2 === 0;
+
+      if (s.turnSignal === 'left' || s.turnSignal === 'right') {
+        const expectedSteerSign = s.turnSignal === 'left' ? -1 : 1;
+        const steerInDir = input.steer * expectedSteerSign;
+        if (steerInDir > 0.35 && absSpeed > 3.5) {
+          this.signalSteerCommitted = true;
+          this.signalStraightTimer = 0;
+        } else if (this.signalSteerCommitted && Math.abs(input.steer) < 0.15 && absSpeed > 4.5) {
+          this.signalStraightTimer += safeDt;
+          if (this.signalStraightTimer > 1.45) {
+            s.turnSignal = 'off';
+            s.turnSignalLit = false;
+            this.signalSteerCommitted = false;
+            this.signalStraightTimer = 0;
+          }
+        }
+      }
+    } else {
+      s.turnSignalLit = false;
+    }
   }
 }

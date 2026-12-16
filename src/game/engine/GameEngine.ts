@@ -124,6 +124,7 @@ export class GameEngine {
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
     container.appendChild(this.renderer.domElement);
@@ -180,7 +181,7 @@ export class GameEngine {
     );
 
     this.bikeRig = buildMotorcycleRig(bikeSpec, this.customization, this.textures, this.isSoftwareGl);
-    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(160, 160, {
+    this.mirrorRenderTarget = new THREE.WebGLRenderTarget(128, 128, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
@@ -191,6 +192,7 @@ export class GameEngine {
     this.bikeRig.setMirrorTexture(this.mirrorRenderTarget.texture);
     this.bikeRig.setSpeedUnit(this.settings.useMetric);
     this.riderRig = buildRiderRig(bikeSpec.category);
+    this.riderRig.setFirstPerson(this.cameraController.mode === 'first_person');
     this.bikeRig.chassisGroup.add(this.riderRig.root);
     this.scene.add(this.bikeRig.root);
 
@@ -230,6 +232,21 @@ export class GameEngine {
       onResetBike: () => {
         if (this.gameMode === 'riding') {
           this.resetBikeToNearestRoad();
+        }
+      },
+      onToggleLeftSignal: () => {
+        if (this.gameMode === 'riding') {
+          this.toggleTurnSignal('left');
+        }
+      },
+      onToggleRightSignal: () => {
+        if (this.gameMode === 'riding') {
+          this.toggleTurnSignal('right');
+        }
+      },
+      onToggleHazardSignal: () => {
+        if (this.gameMode === 'riding') {
+          this.toggleTurnSignal('hazard');
         }
       },
     });
@@ -275,27 +292,33 @@ export class GameEngine {
     if (mode !== 'riding') {
       this.inputManager.clearAll();
     }
-    // Hide rider during Garage showcase so user can admire the bike saddle & tank cleanly
-    this.riderRig.setVisible(
-      mode !== 'garage' && !(mode === 'riding' && this.cameraController.mode === 'first_person'),
-    );
+    // Hide rider only during Garage showcase; in First-Person show articulated cockpit arms/hands
+    this.riderRig.setVisible(mode !== 'garage');
+    this.riderRig.setFirstPerson(mode === 'riding' && this.cameraController.mode === 'first_person');
     this.callbacks.onModeChange(mode);
   }
 
   public toggleCamera(): CameraMode {
     const next = this.cameraController.toggleMode();
-    this.riderRig.setVisible(this.gameMode !== 'garage' && next !== 'first_person');
+    this.riderRig.setVisible(this.gameMode !== 'garage');
+    this.riderRig.setFirstPerson(this.gameMode === 'riding' && next === 'first_person');
     return next;
   }
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraController.setMode(mode);
-    this.riderRig.setVisible(this.gameMode !== 'garage' && mode !== 'first_person');
+    this.riderRig.setVisible(this.gameMode !== 'garage');
+    this.riderRig.setFirstPerson(this.gameMode === 'riding' && mode === 'first_person');
   }
 
   public setTouchControl(partial: Partial<ControlInput>): void {
     this.audioEngine.unlock();
     this.inputManager.setTouchControl(partial);
+  }
+
+  public toggleTurnSignal(target: 'left' | 'right' | 'hazard'): void {
+    this.audioEngine.unlock();
+    this.controller.toggleTurnSignal(target);
   }
 
   public applySettings(next: GameSettings): void {
@@ -335,8 +358,9 @@ export class GameEngine {
       this.bikeRig.setSpeedUnit(this.settings.useMetric);
       this.riderRig = buildRiderRig(spec.category);
       this.bikeRig.chassisGroup.add(this.riderRig.root);
-      this.riderRig.setVisible(
-        this.gameMode !== 'garage' && this.cameraController.mode !== 'first_person',
+      this.riderRig.setVisible(this.gameMode !== 'garage');
+      this.riderRig.setFirstPerson(
+        this.gameMode === 'riding' && this.cameraController.mode === 'first_person',
       );
       this.scene.add(this.bikeRig.root);
     } else {
@@ -530,7 +554,7 @@ export class GameEngine {
     const now = performance.now();
     const rawDt = (now - this.lastTimestamp) / 1000;
     this.lastTimestamp = now;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.04);
     this.elapsedTime += dt;
 
     // FPS tracking
@@ -550,26 +574,24 @@ export class GameEngine {
     const preset = GRAPHICS_PRESETS[this.settings.graphicsPreset];
     const s = this.controller.state;
 
-    // Step Motorcycle Physics only while actively riding (or coasting gently to a halt in vista)
-    if (this.gameMode === 'riding') {
-      const input = this.inputManager.getInput();
-      this.controller.step(
-        dt,
-        input,
-        this.settings.weather,
-        this.roadNetwork,
-        (x, z) => this.terrain.sampleGround(x, z),
-        this.rapier,
-      );
-    } else if (this.gameMode === 'vista') {
-      this.controller.step(
-        dt,
-        { throttle: 0, brake: 0.6, steer: 0, clutch: false, handbrake: false },
-        this.settings.weather,
-        this.roadNetwork,
-        (x, z) => this.terrain.sampleGround(x, z),
-        this.rapier,
-      );
+    // Step Motorcycle Physics in uniform substeps (<= 1/120s) for silky-smooth frame-independent motion
+    if (this.gameMode === 'riding' || this.gameMode === 'vista') {
+      const input =
+        this.gameMode === 'riding'
+          ? this.inputManager.getInput()
+          : { throttle: 0, brake: 0.6, steer: 0, clutch: false, handbrake: false };
+      const subSteps = dt > 0.014 ? 2 : 1;
+      const subDt = dt / subSteps;
+      for (let stepIdx = 0; stepIdx < subSteps; stepIdx += 1) {
+        this.controller.step(
+          subDt,
+          input,
+          this.settings.weather,
+          this.roadNetwork,
+          (x, z) => this.terrain.sampleGround(x, z),
+          this.rapier,
+        );
+      }
     }
 
     // Update Atmosphere, GTA 6 Ocean Waves, Night Lights & Weather
@@ -637,9 +659,13 @@ export class GameEngine {
       this.gameMode === 'paused' || this.gameMode === 'title' || this.gameMode === 'book',
     );
 
-    // Update live rear-view mirror reflection pass (every 2nd frame on GPU, 6th on software GL)
+    // Update live rear-view mirror reflection pass without re-rendering shadow maps
     this.mirrorFrameCounter += 1;
-    const mirrorStride = this.isSoftwareGl ? 6 : 2;
+    const mirrorStride = this.isSoftwareGl
+      ? 6
+      : this.cameraController.mode === 'first_person'
+        ? 2
+        : 4;
     if (
       this.gameMode !== 'title' &&
       (this.mirrorFrameCounter === 1 || this.mirrorFrameCounter % mirrorStride === 0)
@@ -647,7 +673,8 @@ export class GameEngine {
       this.renderRearViewMirrors();
     }
 
-    // Render Scene
+    // Update shadow map strictly once for the main scene render (not for mirrors!)
+    this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
     this.renderer.render(this.scene, this.camera);
 
     // Emit React HUD telemetry at ~24 Hz
@@ -685,6 +712,8 @@ export class GameEngine {
         timeOfDay: this.settings.timeOfDay,
         weather: this.settings.weather,
         cameraMode: this.cameraController.mode,
+        turnSignal: s.turnSignal,
+        turnSignalLit: s.turnSignalLit,
         fps: this.currentFps,
       });
     }

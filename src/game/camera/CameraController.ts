@@ -24,6 +24,10 @@ export class CameraController {
   private currentLook = new THREE.Vector3();
   private currentFov = 60;
   private currentRoll = 0;
+  private chaseHeading = 0;
+  private chaseSpeedDist = 3.95;
+  private smoothBikeY = 0;
+  private chaseLean = 0;
   private initialized = false;
 
   // Interactive orbit state for Garage showroom mode
@@ -150,6 +154,10 @@ export class CameraController {
   public snapToBike(bike: MotorcyclePhysicsState): void {
     const fwdX = Math.sin(bike.heading);
     const fwdZ = Math.cos(bike.heading);
+    this.chaseHeading = bike.heading;
+    this.smoothBikeY = bike.y;
+    this.chaseLean = bike.leanAngle;
+    this.chaseSpeedDist = 3.95 * this.distanceMultiplier * this.freeZoom;
     this.currentPos.set(bike.x - fwdX * 4.4, bike.y + 1.85, bike.z - fwdZ * 4.4);
     this.currentLook.set(bike.x + fwdX * 8, bike.y + 1.05, bike.z + fwdZ * 8);
     this.resetFreeLook();
@@ -172,6 +180,12 @@ export class CameraController {
 
     if (!this.initialized) {
       this.snapToBike(bike);
+    }
+
+    if (gameMode !== 'riding') {
+      this.smoothBikeY = bike.y;
+      this.chaseHeading = bike.heading;
+      this.chaseLean = bike.leanAngle;
     }
 
     // 1. Title Screen: Cinematic coastal orbit (or manual 360° drag orbit!)
@@ -287,33 +301,36 @@ export class CameraController {
       const fwdX = Math.sin(bike.heading);
       const fwdZ = Math.cos(bike.heading);
 
-      // Subtle engine + road texture micro-vibration
-      const vibFreq = 26 + speedFactor * 38;
-      const vibAmp = 0.002 + speedFactor * 0.0045 + (bike.isOnRoad ? 0 : 0.008);
+      // Ultra-subtle speed-proportional vibration (strictly 0 when stopped so cockpit stays rock-solid!)
+      const moveVib = clamp(bike.speedMs / 6.5, 0, 1);
+      const vibFreq = 26 + speedFactor * 36;
+      const vibAmp = moveVib * (0.0005 + speedFactor * 0.0014 + (bike.isOnRoad ? 0 : 0.0028));
       const vibX = Math.sin(this.orbitTime * vibFreq) * vibAmp;
       const vibY = Math.cos(this.orbitTime * vibFreq * 1.37) * vibAmp;
 
-      // Rider helmet eye position framed cleanly over handlebars, round blue K-Light speedo & both rétroviseurs
+      // Rider eye position framed cleanly over tank fuel cap, handlebars, gloved hands, round K-Light speedo & rétroviseurs
       const eyeLocal = new THREE.Vector3(
-        -bike.riderLeanOffset * 0.12 + vibX,
-        1.30 - bike.riderTuck * 0.10 - bike.suspensionFront * 0.04 + vibY,
-        -0.17 + bike.riderTuck * 0.09,
+        -bike.riderLeanOffset * 0.08 + vibX,
+        1.32 - bike.riderTuck * 0.08 + vibY,
+        -0.26 + bike.riderTuck * 0.07,
       );
 
       if (bikeRigMatrixWorld) {
         eyeLocal.applyMatrix4(bikeRigMatrixWorld);
         _desiredPos.copy(eyeLocal);
       } else {
-        _desiredPos.set(bike.x - fwdX * 0.17, bike.y + 1.30, bike.z - fwdZ * 0.17);
+        _desiredPos.set(bike.x - fwdX * 0.26, bike.y + 1.32, bike.z - fwdZ * 0.26);
       }
 
-      // Look direction combines natural corner anticipation + user drag head-look
-      const lookYaw = bike.heading - bike.leanAngle * 0.24 + this.fpYaw;
+      // Look direction tracks corner anticipation + true chassis pitch (-pitch: +pitch is nose-down!) + drag head-look
+      const lookYaw = bike.heading - bike.leanAngle * 0.20 + this.fpYaw;
       const lookDist = 28;
+      const headForwardWeight = Math.max(0, Math.cos(this.fpYaw));
+      const pitchFollow = -bike.pitch * 0.85 * headForwardWeight;
       const cosPitch = Math.cos(this.fpPitch);
       _desiredLook.set(
         _desiredPos.x + Math.sin(lookYaw) * lookDist * cosPitch,
-        _desiredPos.y - 1.45 + Math.sin(bike.pitch) * 6 + Math.sin(this.fpPitch) * lookDist,
+        _desiredPos.y - 3.15 + Math.sin(pitchFollow) * lookDist + Math.sin(this.fpPitch) * lookDist,
         _desiredPos.z + Math.cos(lookYaw) * lookDist * cosPitch,
       );
 
@@ -321,14 +338,13 @@ export class CameraController {
       camera.up.copy(_up);
       camera.lookAt(_desiredLook);
 
-      // Apply authentic first-person lean roll (reduced when looking sideways)
-      const headForwardWeight = Math.max(0, Math.cos(this.fpYaw));
-      const targetRoll = -bike.leanAngle * 0.65 * headForwardWeight;
-      this.currentRoll = damp(this.currentRoll, targetRoll, 12, safeDt);
+      // Apply locked first-person lean roll (zero lag relative to chassis bars)
+      const targetRoll = -bike.leanAngle * 0.72 * headForwardWeight;
+      this.currentRoll = damp(this.currentRoll, targetRoll, 26, safeDt);
       _rollQuat.setFromAxisAngle(_fwdAxis, this.currentRoll);
       camera.quaternion.multiply(_rollQuat);
 
-      const targetFov = 64 + speedFactor * 18;
+      const targetFov = 70 + speedFactor * 14;
       this.currentFov = damp(this.currentFov, targetFov, 7, safeDt);
       camera.fov = this.currentFov;
       camera.updateProjectionMatrix();
@@ -349,17 +365,28 @@ export class CameraController {
       }
     }
 
-    const baseDist = (3.95 + speedFactor * 0.95) * this.distanceMultiplier * this.freeZoom;
+    // Smoothly track vertical suspension elevation, speed pullback, and trailing heading
+    // while keeping X/Z locked to the bike so frame-time variations NEVER rubber-band or jitter the bike!
+    this.smoothBikeY = damp(this.smoothBikeY, bike.y, 18, safeDt);
+    const headingDelta = wrapAngle(bike.heading - this.chaseHeading);
+    const headingTrailRate = 6.5 + speedFactor * 4.5;
+    this.chaseHeading = wrapAngle(
+      this.chaseHeading + headingDelta * (1 - Math.exp(-headingTrailRate * safeDt)),
+    );
+    this.chaseLean = damp(this.chaseLean, bike.leanAngle, 9.5, safeDt);
+
+    const targetBaseDist = (3.95 + speedFactor * 0.92) * this.distanceMultiplier * this.freeZoom;
+    this.chaseSpeedDist = damp(this.chaseSpeedDist, targetBaseDist, 6.5, safeDt);
 
     if (this.freeLookActive) {
-      // Full 360° spherical orbit around the motorcycle & biker!
+      // Full 360° spherical orbit anchored cleanly to the motorcycle & biker!
       const orbitAngle = bike.heading + this.freeYaw;
-      const horizDist = Math.cos(this.freePitch) * baseDist;
-      const vertOffset = Math.sin(this.freePitch) * baseDist + 0.95;
+      const horizDist = Math.cos(this.freePitch) * this.chaseSpeedDist;
+      const vertOffset = Math.sin(this.freePitch) * this.chaseSpeedDist + 0.95;
 
       _desiredPos.set(
         bike.x - Math.sin(orbitAngle) * horizDist,
-        bike.y + vertOffset,
+        this.smoothBikeY + vertOffset,
         bike.z - Math.cos(orbitAngle) * horizDist,
       );
 
@@ -369,22 +396,19 @@ export class CameraController {
         _desiredPos.y = minCamY;
       }
       if (bike.isInTunnel) {
-        const maxTunnelCamY = bike.y + 2.4;
+        const maxTunnelCamY = this.smoothBikeY + 2.4;
         if (_desiredPos.y > maxTunnelCamY) _desiredPos.y = maxTunnelCamY;
       }
 
-      // Focus cleanly on the bike & biker center while orbiting
-      _desiredLook.set(bike.x, bike.y + 0.98, bike.z);
+      _desiredLook.set(bike.x, this.smoothBikeY + 0.98, bike.z);
 
-      const posSpeed = this.isDragging ? 22.0 : 12.0;
-      this.currentPos.lerp(_desiredPos, 1 - Math.exp(-posSpeed * safeDt));
-      this.currentLook.lerp(_desiredLook, 1 - Math.exp(-16.0 * safeDt));
+      this.currentPos.copy(_desiredPos);
+      this.currentLook.copy(_desiredLook);
 
       camera.position.copy(this.currentPos);
       camera.up.copy(_up);
       camera.lookAt(this.currentLook);
 
-      // Keep horizon level during free-look inspection
       this.currentRoll = damp(this.currentRoll, 0, 10, safeDt);
       const targetFov = 56 + speedFactor * 14;
       this.currentFov = damp(this.currentFov, targetFov, 6, safeDt);
@@ -393,19 +417,22 @@ export class CameraController {
       return;
     }
 
-    // Standard dynamic chase camera when centered behind the bike
-    const fwdX = Math.sin(bike.heading);
-    const fwdZ = Math.cos(bike.heading);
-    const rightX = -Math.cos(bike.heading);
-    const rightZ = Math.sin(bike.heading);
+    // Standard dynamic chase camera with smooth trailing heading & zero longitudinal rubber-banding
+    const fwdX = Math.sin(this.chaseHeading);
+    const fwdZ = Math.cos(this.chaseHeading);
+    const rightX = -Math.cos(this.chaseHeading);
+    const rightZ = Math.sin(this.chaseHeading);
 
-    const baseHeight = (1.58 + speedFactor * 0.12) * (0.85 + this.distanceMultiplier * 0.15) * (0.65 + this.freeZoom * 0.35);
-    const cornerSwing = -bike.leanAngle * 0.85;
+    const baseHeight =
+      (1.58 + speedFactor * 0.12) *
+      (0.85 + this.distanceMultiplier * 0.15) *
+      (0.65 + this.freeZoom * 0.35);
+    const cornerSwing = -this.chaseLean * 0.78;
 
     _desiredPos.set(
-      bike.x - fwdX * baseDist + rightX * cornerSwing,
-      bike.y + baseHeight,
-      bike.z - fwdZ * baseDist + rightZ * cornerSwing,
+      bike.x - fwdX * this.chaseSpeedDist + rightX * cornerSwing,
+      this.smoothBikeY + baseHeight,
+      bike.z - fwdZ * this.chaseSpeedDist + rightZ * cornerSwing,
     );
 
     const camGround = sampleGroundHeight(_desiredPos.x, _desiredPos.z);
@@ -414,26 +441,24 @@ export class CameraController {
       _desiredPos.y = minCamY;
     }
     if (bike.isInTunnel) {
-      const maxTunnelCamY = bike.y + 2.4;
+      const maxTunnelCamY = this.smoothBikeY + 2.4;
       if (_desiredPos.y > maxTunnelCamY) _desiredPos.y = maxTunnelCamY;
     }
 
     _desiredLook.set(
-      bike.x + fwdX * (8.5 + speedFactor * 6.0) + rightX * (bike.leanAngle * 1.4),
-      bike.y + 0.98,
-      bike.z + fwdZ * (8.5 + speedFactor * 6.0) + rightZ * (bike.leanAngle * 1.4),
+      bike.x + fwdX * (8.5 + speedFactor * 6.0) + rightX * (this.chaseLean * 1.25),
+      this.smoothBikeY + 0.98,
+      bike.z + fwdZ * (8.5 + speedFactor * 6.0) + rightZ * (this.chaseLean * 1.25),
     );
 
-    const posFollowSpeed = 9.5 + speedFactor * 4.0;
-    const lookFollowSpeed = 13.0;
-    this.currentPos.lerp(_desiredPos, 1 - Math.exp(-posFollowSpeed * safeDt));
-    this.currentLook.lerp(_desiredLook, 1 - Math.exp(-lookFollowSpeed * safeDt));
+    this.currentPos.copy(_desiredPos);
+    this.currentLook.copy(_desiredLook);
 
     camera.position.copy(this.currentPos);
     camera.up.copy(_up);
     camera.lookAt(this.currentLook);
 
-    const targetRoll = -bike.leanAngle * 0.08;
+    const targetRoll = -this.chaseLean * 0.08;
     this.currentRoll = damp(this.currentRoll, targetRoll, 8, safeDt);
     _rollQuat.setFromAxisAngle(_fwdAxis, this.currentRoll);
     camera.quaternion.multiply(_rollQuat);

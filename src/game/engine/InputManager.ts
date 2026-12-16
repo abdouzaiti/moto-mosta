@@ -6,6 +6,9 @@ export interface InputCallbacks {
   onTogglePause?: () => void;
   onToggleGarage?: () => void;
   onResetBike?: () => void;
+  onToggleLeftSignal?: () => void;
+  onToggleRightSignal?: () => void;
+  onToggleHazardSignal?: () => void;
 }
 
 export class InputManager {
@@ -101,6 +104,12 @@ export class InputManager {
         this.callbacks.onToggleGarage?.();
       } else if (e.code === 'KeyR') {
         this.callbacks.onResetBike?.();
+      } else if (e.code === 'KeyZ' || e.code === 'BracketLeft') {
+        this.callbacks.onToggleLeftSignal?.();
+      } else if (e.code === 'KeyX' || e.code === 'BracketRight') {
+        this.callbacks.onToggleRightSignal?.();
+      } else if (e.code === 'KeyH') {
+        this.callbacks.onToggleHazardSignal?.();
       }
     }
 

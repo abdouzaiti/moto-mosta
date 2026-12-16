@@ -317,8 +317,10 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                 <h3 className="font-semibold text-white mb-2.5">PC Keyboard Controls</h3>
                 {[
                   ['W / Up Arrow', 'Accelerate'],
-                  ['S / Down Arrow', 'Brake & Slow Reverse'],
+                  ['S / Down Arrow', 'Brake & Slow Reverse (Feu de stop)'],
                   ['A / D or Left / Right', 'Steer & Lean Motorcycle'],
+                  ['Z / [ and X / ]', 'Left / Right Clignotants (Blinkers)'],
+                  ['H', 'Hazard Lights (Warnings)'],
                   ['C', 'Switch First-Person / Chase Camera'],
                   ['E', 'Refuel at Gas Station / Rest at Café'],
                   ['G', 'Open 3D Garage & Customization'],

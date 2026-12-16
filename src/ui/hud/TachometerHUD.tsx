@@ -1,17 +1,38 @@
 import React from 'react';
-import { Fuel } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Fuel } from 'lucide-react';
 import type { TelemetryData } from '../../config/types';
 
 interface TachometerHUDProps {
   telemetry: TelemetryData;
   useMetric: boolean;
+  onToggleTurnSignal?: (target: 'left' | 'right' | 'hazard') => void;
 }
 
-export const TachometerHUD: React.FC<TachometerHUDProps> = ({ telemetry, useMetric }) => {
-  const { speedKmh, rpm, maxRpm, redlineRpm, gear, fuelPercent, leanAngleDeg } = telemetry;
+export const TachometerHUD: React.FC<TachometerHUDProps> = ({
+  telemetry,
+  useMetric,
+  onToggleTurnSignal,
+}) => {
+  const {
+    speedKmh,
+    rpm,
+    maxRpm,
+    redlineRpm,
+    gear,
+    fuelPercent,
+    leanAngleDeg,
+    turnSignal,
+    turnSignalLit,
+  } = telemetry;
 
   const displaySpeed = useMetric ? speedKmh : Math.round(speedKmh * 0.621371);
   const unitLabel = useMetric ? 'KM/H' : 'MPH';
+
+  const leftActive = turnSignal === 'left' || turnSignal === 'hazard';
+  const rightActive = turnSignal === 'right' || turnSignal === 'hazard';
+  const leftGlowing = leftActive && turnSignalLit;
+  const rightGlowing = rightActive && turnSignalLit;
+  const hazardActive = turnSignal === 'hazard';
 
   // Radial gauge math: sweeps from 135° (bottom-left) to 385° (right-bottom) = 250° arc
   const startAngleDeg = 135;
@@ -170,11 +191,63 @@ export const TachometerHUD: React.FC<TachometerHUDProps> = ({ telemetry, useMetr
         </div>
       </div>
 
-      {/* Slim Fuel Gauge & Lean Angle Readout */}
-      <div className="mt-1 [@media(max-height:540px)]:mt-0.5 flex items-center gap-2 sm:gap-3 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md bg-[#080c14]/75 border border-white/10">
+      {/* Slim Clignotants (Left / Hazard / Right) + Fuel Gauge & Lean Bar */}
+      <div className="mt-1 [@media(max-height:540px)]:mt-0.5 flex items-center gap-1.5 sm:gap-2 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md bg-[#080c14]/78 border border-white/10">
+        {onToggleTurnSignal && (
+          <div className="pointer-events-auto flex items-center gap-0.5 pr-1 border-r border-white/10">
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('left')}
+              aria-label="Left Turn Signal"
+              title="Clignotant Gauche (Z / [)"
+              className={`h-5 w-5 sm:h-6 sm:w-6 [@media(max-height:540px)]:h-5 [@media(max-height:540px)]:w-5 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                leftGlowing
+                  ? 'bg-amber-400 text-slate-950 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                  : leftActive
+                    ? 'bg-amber-500/25 text-amber-300 border border-amber-400/50'
+                    : 'bg-white/[0.04] hover:bg-white/[0.12] text-slate-300'
+              }`}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('hazard')}
+              aria-label="Hazard Lights"
+              title="Feux de Détresse / Warnings (H)"
+              className={`h-5 w-5 sm:h-6 sm:w-6 [@media(max-height:540px)]:h-5 [@media(max-height:540px)]:w-5 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                hazardActive && turnSignalLit
+                  ? 'bg-red-500 text-white shadow-[0_0_8px_rgba(239,68,68,0.85)]'
+                  : hazardActive
+                    ? 'bg-red-500/30 text-red-300 border border-red-400/50'
+                    : 'bg-white/[0.04] hover:bg-white/[0.12] text-slate-400'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleTurnSignal('right')}
+              aria-label="Right Turn Signal"
+              title="Clignotant Droit (X / ])"
+              className={`h-5 w-5 sm:h-6 sm:w-6 [@media(max-height:540px)]:h-5 [@media(max-height:540px)]:w-5 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                rightGlowing
+                  ? 'bg-amber-400 text-slate-950 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                  : rightActive
+                    ? 'bg-amber-500/25 text-amber-300 border border-amber-400/50'
+                    : 'bg-white/[0.04] hover:bg-white/[0.12] text-slate-300'
+              }`}
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5">
           <Fuel className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isLowFuel ? 'text-red-400' : 'text-amber-400'}`} />
-          <div className="w-10 sm:w-16 [@media(max-height:540px)]:w-10 h-1.5 bg-white/15 rounded-full overflow-hidden">
+          <div className="w-10 sm:w-14 [@media(max-height:540px)]:w-8 h-1.5 bg-white/15 rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-colors ${isLowFuel ? 'bg-red-500' : 'bg-amber-400'}`}
               style={{ width: `${Math.max(0, Math.min(100, fuelPercent))}%` }}

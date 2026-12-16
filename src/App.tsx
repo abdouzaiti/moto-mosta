@@ -53,6 +53,8 @@ const INITIAL_TELEMETRY: TelemetryData = {
   timeOfDay: 16.75,
   weather: 'clear',
   cameraMode: 'third_person',
+  turnSignal: 'off',
+  turnSignalLit: false,
   fps: 60,
 };
 
@@ -228,6 +230,10 @@ export default function App() {
     engineRef.current?.setTouchControl(partial);
   }, []);
 
+  const handleToggleTurnSignal = useCallback((target: 'left' | 'right' | 'hazard') => {
+    engineRef.current?.toggleTurnSignal(target);
+  }, []);
+
   const handleFastTravel = useCallback((poi: WorldPOI) => {
     engineRef.current?.fastTravelToPoi(poi);
   }, []);
@@ -326,7 +332,11 @@ export default function App() {
               showMobileControls ? 'bottom-28' : 'bottom-4 sm:bottom-6'
             } [@media(max-height:540px)]:right-auto [@media(max-height:540px)]:left-1/2 [@media(max-height:540px)]:-translate-x-1/2 [@media(max-height:540px)]:bottom-2 [@media(max-height:540px)]:pr-0 [@media(max-height:540px)]:pb-[env(safe-area-inset-bottom)]`}
           >
-            <TachometerHUD telemetry={telemetry} useMetric={settings.useMetric} />
+            <TachometerHUD
+              telemetry={telemetry}
+              useMetric={settings.useMetric}
+              onToggleTurnSignal={handleToggleTurnSignal}
+            />
           </div>
         </>
       )}

@@ -6,9 +6,26 @@ import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 export interface BuiltRiderRig {
   root: THREE.Group;
   setVisible: (visible: boolean) => void;
+  setFirstPerson: (isFirstPerson: boolean) => void;
   updateFromPhysics: (state: MotorcyclePhysicsState) => void;
   dispose: () => void;
 }
+
+// Pre-allocated math helpers for zero-GC per-frame first-person arm kinematics
+const _fpShoulderPos = new THREE.Vector3();
+const _fpElbowPos = new THREE.Vector3();
+const _fpWristTarget = new THREE.Vector3();
+const _fpGripPos = new THREE.Vector3();
+const _fpRestDirLeft = new THREE.Vector3(-0.108, 0.100, -0.465).normalize();
+const _fpRestDirRight = new THREE.Vector3(0.108, 0.100, -0.465).normalize();
+const _fpTargetDir = new THREE.Vector3();
+const _fpGripAxis = new THREE.Vector3();
+const _fpAimQuat = new THREE.Quaternion();
+const _fpThrottleQuat = new THREE.Quaternion();
+const _fpAxisX = new THREE.Vector3();
+const _fpAxisY = new THREE.Vector3();
+const _fpAxisZ = new THREE.Vector3();
+const _fpBasis = new THREE.Matrix4();
 
 const BIKER_GLB_URL = '/models/biker.glb';
 const RIDER_FACE_PHOTO_URL = '/assets/aistudio/image_e2ada3dc.png';
@@ -1452,12 +1469,250 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
   const basePelvisY = isCruiser ? 0.72 : 0.84;
 
+  // --- Dedicated First-Person Cockpit Biker Hands, Gloves & Leather Sleeves ---
+  // Shown ONLY in first-person view so the rider's helmet never blocks the lens while
+  // gloved hands & crinkled leather forearms grip the handlebars authentically.
+  const cockpitCalib =
+    category === 'cruiser'
+      ? { gx: 0.372, gy: 1.028, gz: 0.374, yaw: 0.22, droop: 0.10, fixedBars: true }
+      : category === 'superbike'
+        ? { gx: 0.254, gy: 0.935, gz: 0.435, yaw: 0.16, droop: 0.12, fixedBars: false }
+        : category === 'cafe_racer'
+          ? { gx: 0.254, gy: 0.995, gz: 0.435, yaw: 0.16, droop: 0.08, fixedBars: false }
+          : category === 'adventure'
+            ? { gx: 0.320, gy: 1.055, gz: 0.435, yaw: 0.16, droop: 0.03, fixedBars: false }
+            : { gx: 0.295, gy: 0.995, gz: 0.435, yaw: 0.16, droop: 0.04, fixedBars: false };
+
+  const glovePalmMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1a1d23,
+      roughness: 0.72,
+      metalness: 0.04,
+    }),
+  );
+
+  const firstPersonArmsGroup = new THREE.Group();
+  firstPersonArmsGroup.name = 'FirstPersonBikerArms';
+  firstPersonArmsGroup.visible = false;
+  root.add(firstPersonArmsGroup);
+
+  interface CockpitSideRig {
+    side: number;
+    gripAnchor: THREE.Group;
+    wristRollPivot: THREE.Group;
+    wristSocket: THREE.Object3D;
+    brakeFingersPivot: THREE.Group | null;
+    upperArmPivot: THREE.Group;
+    forearmPivot: THREE.Group;
+  }
+
+  const fpArmSides: CockpitSideRig[] = [];
+
+  // Tapered sculpted sleeve LatheGeometry along +Z (0 -> 1 normalized length, scaled dynamically per frame)
+  const upperSleeveProfile = [
+    new THREE.Vector2(0.068, 0.0),
+    new THREE.Vector2(0.065, 0.25),
+    new THREE.Vector2(0.059, 0.65),
+    new THREE.Vector2(0.056, 1.0),
+  ];
+  const upperSleeveGeo = trackGeo(new THREE.LatheGeometry(upperSleeveProfile, 20));
+  upperSleeveGeo.rotateX(Math.PI / 2);
+
+  const forearmSleeveProfile = [
+    new THREE.Vector2(0.057, 0.0),
+    new THREE.Vector2(0.054, 0.28),
+    new THREE.Vector2(0.047, 0.68),
+    new THREE.Vector2(0.041, 0.87),
+    new THREE.Vector2(0.038, 1.0),
+  ];
+  const forearmSleeveGeo = trackGeo(new THREE.LatheGeometry(forearmSleeveProfile, 20));
+  forearmSleeveGeo.rotateX(Math.PI / 2);
+
+  for (const side of [-1, 1]) {
+    // Grip coordinate space aligned along handlebar centerline at (0,0,0)
+    const gripAnchor = new THREE.Group();
+    gripAnchor.position.set(side * cockpitCalib.gx, cockpitCalib.gy, cockpitCalib.gz);
+    gripAnchor.rotation.order = 'YXZ';
+    gripAnchor.rotation.y = side * cockpitCalib.yaw;
+    gripAnchor.rotation.z = -side * cockpitCalib.droop;
+    firstPersonArmsGroup.add(gripAnchor);
+
+    // Wrist roll pivot enables right-hand throttle twist around the handlebar axis
+    const wristRollPivot = new THREE.Group();
+    gripAnchor.add(wristRollPivot);
+
+    const glove = new THREE.Group();
+    wristRollPivot.add(glove);
+
+    // Wrist socket marker at back edge of glove cuff where forearm sleeve locks cleanly
+    const wristSocket = new THREE.Object3D();
+    wristSocket.position.set(0, 0.008, -0.092);
+    glove.add(wristSocket);
+
+    // Glove gauntlet cuff & leather velcro wrist strap
+    const gloveCuff = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.037, 0.040, 0.048, 16)),
+      gloveLeatherMat,
+    );
+    gloveCuff.rotation.x = Math.PI * 0.5;
+    gloveCuff.position.set(0, 0.007, -0.072);
+    gloveCuff.castShadow = true;
+    glove.add(gloveCuff);
+
+    const wristStrap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.074, 0.015, 0.022)),
+      knuckleArmorMat,
+    );
+    wristStrap.position.set(0, 0.034, -0.070);
+    glove.add(wristStrap);
+
+    // Sculpted back-of-hand + reinforced suede palm pad hugging top-rear of grip
+    const palmArch = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.080, 0.036, 0.072)),
+      gloveLeatherMat,
+    );
+    palmArch.position.set(0, 0.017, -0.024);
+    palmArch.rotation.x = 0.22;
+    palmArch.castShadow = true;
+    glove.add(palmArch);
+
+    const palmGripPad = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.076, 0.016, 0.056)),
+      glovePalmMat,
+    );
+    palmGripPad.position.set(0, 0.005, -0.018);
+    palmGripPad.rotation.x = 0.28;
+    glove.add(palmGripPad);
+
+    // Molded carbon knuckle protector bridge across metacarpals
+    const knuckleGuard = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.080, 0.015, 0.025)),
+      knuckleArmorMat,
+    );
+    knuckleGuard.position.set(0, 0.034, 0.008);
+    knuckleGuard.rotation.x = 0.24;
+    glove.add(knuckleGuard);
+
+    // Animated index + middle finger pivot on right brake hand
+    let brakeFingersPivot: THREE.Group | null = null;
+    if (side === -1) {
+      brakeFingersPivot = new THREE.Group();
+      brakeFingersPivot.position.set(0, 0.023, 0.015);
+      glove.add(brakeFingersPivot);
+    }
+
+    // 4 anatomical fingers ordered inboard -> outboard
+    for (let i = 0; i < 4; i += 1) {
+      const fx = -side * (0.027 - i * 0.018);
+      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0115, 10, 8)), knuckleArmorMat);
+      dome.scale.set(0.95, 0.78, 1.05);
+      dome.position.set(fx, 0.037, 0.010);
+      glove.add(dome);
+
+      const fingerCluster = new THREE.Group();
+      const prox = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(0.0085, 0.024, 5, 10)),
+        gloveLeatherMat,
+      );
+      prox.position.set(fx, -0.002, 0.013);
+      prox.rotation.x = 1.95;
+      prox.castShadow = true;
+      fingerCluster.add(prox);
+
+      const knucklePad = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.014, 0.007, 0.013)),
+        knuckleArmorMat,
+      );
+      knucklePad.position.set(fx, 0.005, 0.015);
+      knucklePad.rotation.x = 0.45;
+      fingerCluster.add(knucklePad);
+
+      const dist = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(0.0076, 0.023, 5, 10)),
+        gloveLeatherMat,
+      );
+      dist.position.set(fx, -0.031, 0.009);
+      dist.rotation.x = 2.86;
+      fingerCluster.add(dist);
+
+      if (brakeFingersPivot && i < 2) {
+        // Offset relative to brakeFingersPivot origin (0, 0.023, 0.015)
+        fingerCluster.position.set(0, -0.023, -0.015);
+        brakeFingersPivot.add(fingerCluster);
+      } else {
+        fingerCluster.position.set(0, 0.023, 0.015);
+        glove.add(fingerCluster);
+      }
+    }
+
+    // Anatomical 2-segment opposable thumb curled neatly under inboard edge of grip
+    const thumbBase = new THREE.Mesh(
+      trackGeo(new THREE.CapsuleGeometry(0.0115, 0.030, 5, 10)),
+      gloveLeatherMat,
+    );
+    thumbBase.position.set(-side * 0.044, 0.004, -0.010);
+    thumbBase.rotation.set(1.38, -side * 0.24, side * 0.44);
+    thumbBase.castShadow = true;
+    glove.add(thumbBase);
+
+    const thumbTip = new THREE.Mesh(
+      trackGeo(new THREE.CapsuleGeometry(0.0095, 0.024, 5, 10)),
+      glovePalmMat,
+    );
+    thumbTip.position.set(-side * 0.046, -0.013, 0.014);
+    thumbTip.rotation.set(1.92, -side * 0.35, side * 0.62);
+    glove.add(thumbTip);
+
+    // Dynamic Upper Leather Sleeve + Elbow + Forearm Sleeve + Ribbed Knit Cuff
+    const upperArmPivot = new THREE.Group();
+    firstPersonArmsGroup.add(upperArmPivot);
+
+    const upperSleeveMesh = new THREE.Mesh(upperSleeveGeo, leatherJacketMat);
+    upperSleeveMesh.castShadow = true;
+    upperSleeveMesh.receiveShadow = true;
+    upperArmPivot.add(upperSleeveMesh);
+
+    const elbowCap = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.057, 14, 12)),
+      leatherJacketMat,
+    );
+    elbowCap.scale.set(0.95, 0.95, 1.04);
+    elbowCap.castShadow = true;
+    upperSleeveMesh.position.z = 0;
+
+    const forearmPivot = new THREE.Group();
+    firstPersonArmsGroup.add(forearmPivot);
+    forearmPivot.add(elbowCap);
+
+    const forearmSleeveMesh = new THREE.Mesh(forearmSleeveGeo, leatherJacketMat);
+    forearmSleeveMesh.castShadow = true;
+    forearmSleeveMesh.receiveShadow = true;
+    forearmPivot.add(forearmSleeveMesh);
+
+    const knitCuffRing = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.042, 0.039, 0.042, 18)),
+      ribbedKnitMat,
+    );
+    knitCuffRing.rotation.x = Math.PI / 2;
+    knitCuffRing.position.z = 0.96;
+    forearmPivot.add(knitCuffRing);
+
+    fpArmSides.push({
+      side,
+      gripAnchor,
+      wristRollPivot,
+      wristSocket,
+      brakeFingersPivot,
+      upperArmPivot,
+      forearmPivot,
+    });
+  }
+
   // --- External 3D Biker GLB Model (/models/biker.glb) ---
   // Calibrated from biker.glb mesh geometry (faces +Z, raw height ~1.897,
-  // seat bottom at y = -0.300 / z = -0.299, hands at |x|=0.462 / y=+0.191 / z=+0.503,
-  // boot soles at y = -0.951 / z = +0.19..+0.59).
+  // seat bottom at y = -0.300 / z = -0.299, hands at |x|=0.313 / y=+1.044 / z=+0.298).
   const glbSeatY = isCruiser ? 0.73 : category === 'adventure' ? 0.84 : category === 'superbike' ? 0.83 : 0.82;
-  const glbSeatZ = isCruiser ? -0.26 : category === 'superbike' ? -0.26 : -0.24;
+  const glbSeatZ = isCruiser ? -0.22 : category === 'superbike' ? -0.26 : -0.24;
   const glbBasePitch =
     category === 'superbike'
       ? 0.28
@@ -1466,7 +1721,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
         : category === 'naked'
           ? 0.12
           : isCruiser
-            ? 0.02
+            ? 0.085
             : 0.05;
 
   const glbPivotGroup = new THREE.Group();
@@ -1475,7 +1730,22 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   glbPivotGroup.rotation.x = glbBasePitch;
   root.add(glbPivotGroup);
 
+  // Container for REAL GLB biker arms & gloved hands fixed onto the guidon in First-Person
+  const realGlbArmsGroup = new THREE.Group();
+  realGlbArmsGroup.name = 'RealGlbFirstPersonArms';
+  realGlbArmsGroup.visible = false;
+  firstPersonArmsGroup.add(realGlbArmsGroup);
+
+  interface RealGlbArmMount {
+    side: number;
+    pivot: THREE.Group;
+    gripWrapAnchor: THREE.Group;
+    gripRollPivot: THREE.Group;
+    brakeFingersPivot: THREE.Group | null;
+  }
+  const realGlbArmMounts: RealGlbArmMount[] = [];
   let loadedGltfRoot: THREE.Group | null = null;
+  let realGlbArmsReady = false;
 
   const disposeObjectTree = (obj: THREE.Object3D) => {
     obj.traverse((node) => {
@@ -1495,6 +1765,20 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
         }
       }
     });
+  };
+
+  let isFirstPersonView = false;
+
+  const syncVisibilityState = () => {
+    glbPivotGroup.visible = !isFirstPersonView;
+    pelvisGroup.visible = !isFirstPersonView && !loadedGltfRoot;
+    firstPersonArmsGroup.visible = isFirstPersonView;
+    realGlbArmsGroup.visible = isFirstPersonView && realGlbArmsReady;
+    for (const rig of fpArmSides) {
+      rig.gripAnchor.visible = !realGlbArmsReady;
+      rig.upperArmPivot.visible = !realGlbArmsReady;
+      rig.forearmPivot.visible = !realGlbArmsReady;
+    }
   };
 
   const gltfLoader = new GLTFLoader();
@@ -1556,8 +1840,268 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
       loadedGltfRoot = wrapper;
       glbPivotGroup.add(wrapper);
 
-      // Hide procedural fallback rider once biker.glb is mounted
-      pelvisGroup.visible = false;
+      // Extract the REAL gloved hands & leather jacket arms from biker.glb for First-Person cockpit!
+      // Bake vertices into reference upright cruiser coordinates so the palm grip sits at (0, 0, 0).
+      model.updateMatrixWorld(true);
+      const refCruiserMat = new THREE.Matrix4().compose(
+        new THREE.Vector3(0, 0.73, -0.26),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0.02, 0, 0)),
+        new THREE.Vector3(1, 1, 1),
+      );
+      const tmpV = new THREE.Vector3();
+      const tmpN = new THREE.Vector3();
+      const bakedMat = new THREE.Matrix4();
+      const bakedNormMat = new THREE.Matrix3();
+
+      const buildArmSubGeo = (
+        srcGeo: THREE.BufferGeometry,
+        bakedPos: Float32Array,
+        bakedNorm: Float32Array | null,
+        tris: number[],
+        palmOriginX: number,
+        palmOriginY: number,
+        palmOriginZ: number,
+      ): THREE.BufferGeometry => {
+        const vertCount = srcGeo.getAttribute('position').count;
+        const remap = new Int32Array(vertCount).fill(-1);
+        const kept: number[] = [];
+        const indices = new Uint32Array(tris.length);
+        for (let i = 0; i < tris.length; i += 1) {
+          const oldIdx = tris[i];
+          let m = remap[oldIdx];
+          if (m === -1) {
+            m = kept.length;
+            remap[oldIdx] = m;
+            kept.push(oldIdx);
+          }
+          indices[i] = m;
+        }
+        const out = new THREE.BufferGeometry();
+        const kCount = kept.length;
+        const posArr = new Float32Array(kCount * 3);
+        for (let k = 0; k < kCount; k += 1) {
+          const srcB = kept[k] * 3;
+          const dstB = k * 3;
+          posArr[dstB] = bakedPos[srcB] - palmOriginX;
+          posArr[dstB + 1] = bakedPos[srcB + 1] - palmOriginY;
+          posArr[dstB + 2] = bakedPos[srcB + 2] - palmOriginZ;
+        }
+        out.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+
+        if (bakedNorm) {
+          const nArr = new Float32Array(kCount * 3);
+          for (let k = 0; k < kCount; k += 1) {
+            const srcB = kept[k] * 3;
+            const dstB = k * 3;
+            nArr[dstB] = bakedNorm[srcB];
+            nArr[dstB + 1] = bakedNorm[srcB + 1];
+            nArr[dstB + 2] = bakedNorm[srcB + 2];
+          }
+          out.setAttribute('normal', new THREE.BufferAttribute(nArr, 3));
+        }
+
+        const uvAttr = srcGeo.getAttribute('uv');
+        if (uvAttr) {
+          const uvArr = new Float32Array(kCount * 2);
+          for (let k = 0; k < kCount; k += 1) {
+            const vIdx = kept[k];
+            uvArr[k * 2] = uvAttr.getX(vIdx);
+            uvArr[k * 2 + 1] = uvAttr.getY(vIdx);
+          }
+          out.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        }
+
+        out.setIndex(new THREE.BufferAttribute(indices, 1));
+        out.computeBoundingBox();
+        out.computeBoundingSphere();
+        return trackGeo(out);
+      };
+
+      const capPlugGeo = trackGeo(new THREE.SphereGeometry(0.068, 12, 10));
+
+      for (const side of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.name = side === -1 ? 'RealGlbRightArmMount' : 'RealGlbLeftArmMount';
+        realGlbArmsGroup.add(armPivot);
+
+        // Dark leather cap tucked far behind shoulder opening so sleeves stay 100% solid at any head-look angle
+        const shoulderPlug = new THREE.Mesh(capPlugGeo, leatherJacketMat);
+        shoulderPlug.position.set(-side * 0.108, 0.100, -0.52);
+        armPivot.add(shoulderPlug);
+
+        // Handlebar-aligned curled gloved fingers + thumb + under-palm wrap completing the GLB hand
+        const gripWrapAnchor = new THREE.Group();
+        gripWrapAnchor.position.set(side * cockpitCalib.gx, cockpitCalib.gy, cockpitCalib.gz);
+        gripWrapAnchor.rotation.order = 'YXZ';
+        gripWrapAnchor.rotation.y = side * cockpitCalib.yaw;
+        gripWrapAnchor.rotation.z = -side * cockpitCalib.droop;
+        realGlbArmsGroup.add(gripWrapAnchor);
+
+        const gripRollPivot = new THREE.Group();
+        gripWrapAnchor.add(gripRollPivot);
+
+        // Reinforced leather under-palm wrap sealing cleanly beneath the handlebar grip
+        const underPalm = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.080, 0.014, 0.052)),
+          glovePalmMat,
+        );
+        underPalm.position.set(0, -0.016, -0.004);
+        underPalm.rotation.x = 0.22;
+        gripRollPivot.add(underPalm);
+
+        // Animated index + middle fingers on right hand reaching brake lever when braking
+        let glbBrakeFingersPivot: THREE.Group | null = null;
+        if (side === -1) {
+          glbBrakeFingersPivot = new THREE.Group();
+          glbBrakeFingersPivot.position.set(0, 0.022, 0.020);
+          gripRollPivot.add(glbBrakeFingersPivot);
+        }
+
+        // 4 complete curled leather fingers (ordered inboard -> outboard) wrapping the front & underside of the grip
+        for (let f = 0; f < 4; f += 1) {
+          const fx = -side * (0.027 - f * 0.018);
+          const fingerCluster = new THREE.Group();
+
+          const knuckleShield = new THREE.Mesh(
+            trackGeo(new THREE.SphereGeometry(0.0105, 10, 8)),
+            knuckleArmorMat,
+          );
+          knuckleShield.scale.set(0.92, 0.72, 1.0);
+          knuckleShield.position.set(fx, 0.025, 0.018);
+          fingerCluster.add(knuckleShield);
+
+          // Proximal phalanx arching smoothly forward over the rubber grip
+          const prox = new THREE.Mesh(
+            trackGeo(new THREE.CapsuleGeometry(0.0088, 0.024, 5, 10)),
+            gloveLeatherMat,
+          );
+          prox.position.set(fx, 0.012, 0.030);
+          prox.rotation.x = 2.08;
+          prox.castShadow = true;
+          fingerCluster.add(prox);
+
+          // Middle-distal phalanx curving snugly down and under the front of the grip
+          const dist = new THREE.Mesh(
+            trackGeo(new THREE.CapsuleGeometry(0.0080, 0.023, 5, 10)),
+            gloveLeatherMat,
+          );
+          dist.position.set(fx, -0.015, 0.022);
+          dist.rotation.x = 2.96;
+          fingerCluster.add(dist);
+
+          // Fingertip leather pad tucked cleanly underneath the handlebar
+          const tip = new THREE.Mesh(
+            trackGeo(new THREE.SphereGeometry(0.0082, 8, 8)),
+            glovePalmMat,
+          );
+          tip.scale.set(0.95, 0.85, 1.1);
+          tip.position.set(fx, -0.025, 0.010);
+          fingerCluster.add(tip);
+
+          if (glbBrakeFingersPivot && f < 2) {
+            fingerCluster.position.set(0, -0.022, -0.020);
+            glbBrakeFingersPivot.add(fingerCluster);
+          } else {
+            gripRollPivot.add(fingerCluster);
+          }
+        }
+
+        // Complete 2-segment opposable thumb curled around the inboard edge & underside of the grip
+        const thumbBase = new THREE.Mesh(
+          trackGeo(new THREE.CapsuleGeometry(0.0112, 0.028, 5, 10)),
+          gloveLeatherMat,
+        );
+        thumbBase.position.set(-side * 0.044, 0.002, -0.004);
+        thumbBase.rotation.set(1.42, -side * 0.24, side * 0.45);
+        thumbBase.castShadow = true;
+        gripRollPivot.add(thumbBase);
+
+        const thumbTip = new THREE.Mesh(
+          trackGeo(new THREE.CapsuleGeometry(0.0094, 0.024, 5, 10)),
+          glovePalmMat,
+        );
+        thumbTip.position.set(-side * 0.045, -0.014, 0.018);
+        thumbTip.rotation.set(1.98, -side * 0.35, side * 0.60);
+        gripRollPivot.add(thumbTip);
+
+        realGlbArmMounts.push({
+          side,
+          pivot: armPivot,
+          gripWrapAnchor,
+          gripRollPivot,
+          brakeFingersPivot: glbBrakeFingersPivot,
+        });
+
+        model.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          const srcGeo = node.geometry as THREE.BufferGeometry;
+          const posAttr = srcGeo.getAttribute('position');
+          if (!posAttr) return;
+
+          bakedMat.multiplyMatrices(refCruiserMat, node.matrixWorld);
+          const vCount = posAttr.count;
+          const bakedPos = new Float32Array(vCount * 3);
+          for (let i = 0; i < vCount; i += 1) {
+            tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(bakedMat);
+            bakedPos[i * 3] = tmpV.x;
+            bakedPos[i * 3 + 1] = tmpV.y;
+            bakedPos[i * 3 + 2] = tmpV.z;
+          }
+
+          const normAttr = srcGeo.getAttribute('normal');
+          let bakedNorm: Float32Array | null = null;
+          if (normAttr) {
+            bakedNorm = new Float32Array(vCount * 3);
+            bakedNormMat.getNormalMatrix(bakedMat);
+            for (let i = 0; i < vCount; i += 1) {
+              tmpN.fromBufferAttribute(normAttr, i).applyMatrix3(bakedNormMat).normalize();
+              bakedNorm[i * 3] = tmpN.x;
+              bakedNorm[i * 3 + 1] = tmpN.y;
+              bakedNorm[i * 3 + 2] = tmpN.z;
+            }
+          }
+
+          const idxAttr = srcGeo.getIndex();
+          const triCount = idxAttr ? idxAttr.count : vCount;
+          const sideTris: number[] = [];
+
+          for (let t = 0; t + 2 < triCount; t += 3) {
+            const ia = idxAttr ? idxAttr.getX(t) : t;
+            const ib = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+            const ic = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+
+            const cxTri = (bakedPos[ia * 3] + bakedPos[ib * 3] + bakedPos[ic * 3]) / 3;
+            const cyTri = (bakedPos[ia * 3 + 1] + bakedPos[ib * 3 + 1] + bakedPos[ic * 3 + 1]) / 3;
+            const czTri = (bakedPos[ia * 3 + 2] + bakedPos[ib * 3 + 2] + bakedPos[ic * 3 + 2]) / 3;
+
+            const ax = cxTri * side;
+            if (ax > 0.165 && cyTri > 0.96 && cyTri < 1.33 && czTri > -0.26 && (czTri > -0.06 || ax > 0.178)) {
+              sideTris.push(ia, ib, ic);
+            }
+          }
+
+          if (sideTris.length > 0) {
+            const armGeo = buildArmSubGeo(
+              srcGeo,
+              bakedPos,
+              bakedNorm,
+              sideTris,
+              side * 0.313,
+              1.058,
+              0.285,
+            );
+            const armMesh = new THREE.Mesh(armGeo, node.material);
+            armMesh.castShadow = true;
+            armMesh.receiveShadow = true;
+            armPivot.add(armMesh);
+          }
+        });
+      }
+
+      realGlbArmsReady = true;
+
+      // Sync visibility (keeps 3rd-person body hidden if currently in 1st-person)
+      syncVisibilityState();
     },
     undefined,
     (err) => {
@@ -1565,14 +2109,152 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     },
   );
 
+  // Orient a Z-scaled sleeve pivot cleanly from startPos toward endPos with zero twist/GC
+  const orientSleeve = (pivot: THREE.Group, startPos: THREE.Vector3, endPos: THREE.Vector3) => {
+    _fpAxisZ.subVectors(endPos, startPos);
+    const len = Math.max(_fpAxisZ.length(), 0.05);
+    _fpAxisZ.multiplyScalar(1 / len);
+
+    _fpAxisY.set(0, 1, 0);
+    _fpAxisX.crossVectors(_fpAxisY, _fpAxisZ);
+    if (_fpAxisX.lengthSq() < 1e-5) {
+      _fpAxisX.set(1, 0, 0);
+    } else {
+      _fpAxisX.normalize();
+    }
+    _fpAxisY.crossVectors(_fpAxisZ, _fpAxisX).normalize();
+
+    _fpBasis.makeBasis(_fpAxisX, _fpAxisY, _fpAxisZ);
+    pivot.position.copy(startPos);
+    pivot.quaternion.setFromRotationMatrix(_fpBasis);
+    pivot.scale.set(1, 1, len);
+  };
+
   return {
     root,
     setVisible: (visible: boolean) => {
       root.visible = visible;
     },
+    setFirstPerson: (isFirstPerson: boolean) => {
+      isFirstPersonView = isFirstPerson;
+      syncVisibilityState();
+    },
     updateFromPhysics: (state: MotorcyclePhysicsState) => {
       // Natural corner hang-off & road-compliance weight transfer
       const hangOff = state.riderLeanOffset;
+
+      if (isFirstPersonView) {
+        const steerRot = cockpitCalib.fixedBars ? 0 : state.steerAngle;
+        const cosSteer = Math.cos(steerRot);
+        const sinSteer = Math.sin(steerRot);
+        const pivotZ = 0.50;
+
+        if (realGlbArmsReady) {
+          for (const mount of realGlbArmMounts) {
+            const baseGx = mount.side * cockpitCalib.gx;
+            const relZ = cockpitCalib.gz - pivotZ;
+
+            if (cockpitCalib.fixedBars) {
+              _fpGripPos.set(baseGx, cockpitCalib.gy, cockpitCalib.gz);
+              mount.gripWrapAnchor.rotation.y = mount.side * cockpitCalib.yaw;
+            } else {
+              _fpGripPos.set(
+                baseGx * cosSteer + relZ * sinSteer,
+                cockpitCalib.gy,
+                pivotZ - baseGx * sinSteer + relZ * cosSteer,
+              );
+              mount.gripWrapAnchor.rotation.y = mount.side * cockpitCalib.yaw + steerRot;
+            }
+
+            mount.gripWrapAnchor.position.copy(_fpGripPos);
+            if (mount.side === -1) {
+              mount.gripRollPivot.rotation.x = -state.throttleApplied * 0.18;
+              if (mount.brakeFingersPivot) {
+                mount.brakeFingersPivot.rotation.x = -state.brakeApplied * 0.45;
+              }
+            } else {
+              mount.gripRollPivot.rotation.x = state.brakeApplied * 0.03;
+            }
+
+            _fpShoulderPos.set(
+              mount.side * 0.218 - hangOff * 0.05,
+              1.148 - state.riderTuck * 0.04 - state.brakeApplied * 0.01,
+              -0.175 + state.riderTuck * 0.04,
+            );
+
+            _fpTargetDir.subVectors(_fpShoulderPos, _fpGripPos);
+            const targetLen = _fpTargetDir.length();
+            if (targetLen > 0.01) {
+              _fpTargetDir.multiplyScalar(1 / targetLen);
+            } else {
+              _fpTargetDir.set(0, 0, -1);
+            }
+
+            const restDir = mount.side === 1 ? _fpRestDirLeft : _fpRestDirRight;
+            _fpAimQuat.setFromUnitVectors(restDir, _fpTargetDir);
+
+            // Subtle right-hand throttle wrist twist along the handlebar axis
+            const totalYaw = mount.side * cockpitCalib.yaw + steerRot;
+            _fpGripAxis.set(Math.cos(totalYaw), -mount.side * cockpitCalib.droop, -Math.sin(totalYaw)).normalize();
+            const twistRad = mount.side === -1 ? -state.throttleApplied * 0.18 : state.brakeApplied * 0.03;
+            _fpThrottleQuat.setFromAxisAngle(_fpGripAxis, twistRad);
+
+            mount.pivot.position.copy(_fpGripPos);
+            mount.pivot.quaternion.multiplyQuaternions(_fpThrottleQuat, _fpAimQuat);
+            mount.pivot.scale.set(1, 1, 1);
+          }
+          return;
+        }
+
+        for (const rig of fpArmSides) {
+          const baseGx = rig.side * cockpitCalib.gx;
+          const relZ = cockpitCalib.gz - pivotZ;
+
+          if (cockpitCalib.fixedBars) {
+            rig.gripAnchor.position.set(baseGx, cockpitCalib.gy, cockpitCalib.gz);
+            rig.gripAnchor.rotation.y = rig.side * cockpitCalib.yaw;
+          } else {
+            // Track procedural steeringGroup rotation cleanly around headstock pivot
+            rig.gripAnchor.position.set(
+              baseGx * cosSteer + relZ * sinSteer,
+              cockpitCalib.gy,
+              pivotZ - baseGx * sinSteer + relZ * cosSteer,
+            );
+            rig.gripAnchor.rotation.y = rig.side * cockpitCalib.yaw + steerRot;
+          }
+
+          // Throttle wrist twist + brake finger pull
+          if (rig.side === -1) {
+            rig.wristRollPivot.rotation.x = -state.throttleApplied * 0.25;
+            if (rig.brakeFingersPivot) {
+              rig.brakeFingersPivot.rotation.x = -state.brakeApplied * 0.56;
+            }
+          } else {
+            rig.wristRollPivot.rotation.x = state.brakeApplied * 0.04;
+          }
+
+          rig.gripAnchor.updateMatrixWorld(true);
+          // Transform wristSocket into root-local space cleanly without allocating
+          _fpWristTarget.copy(rig.wristSocket.position).applyMatrix4(rig.wristRollPivot.matrix);
+          _fpWristTarget.applyMatrix4(rig.gripAnchor.matrix);
+
+          _fpShoulderPos.set(
+            rig.side * 0.22 - hangOff * 0.075,
+            0.97 - state.riderTuck * 0.055 - state.brakeApplied * 0.015,
+            -0.16 + state.riderTuck * 0.05,
+          );
+
+          _fpElbowPos.set(
+            rig.side * (cockpitCalib.gx * 0.85) - hangOff * 0.045,
+            cockpitCalib.gy - 0.115 - state.riderTuck * 0.03,
+            (cockpitCalib.gz - 0.16) * 0.45 - 0.02,
+          );
+
+          orientSleeve(rig.upperArmPivot, _fpShoulderPos, _fpElbowPos);
+          orientSleeve(rig.forearmPivot, _fpElbowPos, _fpWristTarget);
+        }
+        return;
+      }
 
       if (loadedGltfRoot) {
         glbPivotGroup.position.x = -hangOff * 0.082;

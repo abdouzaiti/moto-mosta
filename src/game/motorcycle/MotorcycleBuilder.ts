@@ -208,10 +208,90 @@ export function buildMotorcycleRig(
 
   const brakeLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7a1414,
-      emissive: 0xff1515,
-      emissiveIntensity: 0.15,
-      roughness: 0.2,
+      color: 0x660b0b,
+      emissive: 0xff1818,
+      emissiveIntensity: 0.7,
+      roughness: 0.16,
+      metalness: 0.1,
+    }),
+  );
+
+  // Soft radial light halo texture for Feu de Stop & Clignotants (0 external assets)
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 128;
+  glowCanvas.height = 128;
+  const gCtx = glowCanvas.getContext('2d')!;
+  const radGlow = gCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  radGlow.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  radGlow.addColorStop(0.32, 'rgba(255, 255, 255, 0.55)');
+  radGlow.addColorStop(0.7, 'rgba(255, 255, 255, 0.14)');
+  radGlow.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  gCtx.fillStyle = radGlow;
+  gCtx.fillRect(0, 0, 128, 128);
+  const signalGlowTex = new THREE.CanvasTexture(glowCanvas);
+  signalGlowTex.colorSpace = THREE.SRGBColorSpace;
+
+  const brakeHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: signalGlowTex,
+      color: 0xff1e1e,
+      transparent: true,
+      opacity: 0.08,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const leftBlinkerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7c3e06,
+      emissive: 0xff9200,
+      emissiveIntensity: 0.05,
+      roughness: 0.22,
+      metalness: 0.12,
+    }),
+  );
+
+  const rightBlinkerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7c3e06,
+      emissive: 0xff9200,
+      emissiveIntensity: 0.05,
+      roughness: 0.22,
+      metalness: 0.12,
+    }),
+  );
+
+  const leftBlinkerHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: signalGlowTex,
+      color: 0xff9d00,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const rightBlinkerHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: signalGlowTex,
+      color: 0xff9d00,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const blinkerHousingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x15181f,
+      roughness: 0.55,
+      metalness: 0.35,
     }),
   );
 
@@ -395,13 +475,55 @@ export function buildMotorcycleRig(
   tailCowl.castShadow = true;
   chassisGroup.add(tailCowl);
 
-  // LED Tail & Brake Light Bar
+  // LED Tail & Brake Light Bar ("Feu de stop") + Glow Halo
   const tailLight = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.19, 0.045, 0.04)),
     brakeLightMat,
   );
   tailLight.position.set(0, 0.89, -0.95);
   chassisGroup.add(tailLight);
+
+  const proceduralBrakeHalo = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.42, 0.24)),
+    brakeHaloMat,
+  );
+  proceduralBrakeHalo.position.set(0, 0.89, -0.975);
+  proceduralBrakeHalo.rotation.y = Math.PI;
+  chassisGroup.add(proceduralBrakeHalo);
+
+  // Rear Clignotants (Left +X & Right -X Turn Signals) for procedural motorcycles
+  const procStalkGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.009, 0.045, 10));
+  const procBlinkerPodGeo = trackGeo(new THREE.CylinderGeometry(0.015, 0.013, 0.032, 12));
+  const procBlinkerLensGeo = trackGeo(new THREE.SphereGeometry(0.015, 12, 10));
+  const procHaloPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.16, 0.16));
+
+  for (const side of [-1, 1]) {
+    const blinkerMat = side === 1 ? leftBlinkerMat : rightBlinkerMat;
+    const haloMat = side === 1 ? leftBlinkerHaloMat : rightBlinkerHaloMat;
+
+    const rearPod = new THREE.Group();
+    rearPod.position.set(side * 0.14, 0.78, -0.955);
+    chassisGroup.add(rearPod);
+
+    const stalk = new THREE.Mesh(procStalkGeo, blinkerHousingMat);
+    stalk.rotation.z = Math.PI / 2;
+    stalk.position.x = -side * 0.02;
+    rearPod.add(stalk);
+
+    const housing = new THREE.Mesh(procBlinkerPodGeo, blinkerHousingMat);
+    housing.rotation.x = Math.PI / 2;
+    rearPod.add(housing);
+
+    const lens = new THREE.Mesh(procBlinkerLensGeo, blinkerMat);
+    lens.scale.set(1.0, 0.9, 0.75);
+    lens.position.z = -0.014;
+    rearPod.add(lens);
+
+    const halo = new THREE.Mesh(procHaloPlaneGeo, haloMat);
+    halo.position.z = -0.025;
+    halo.rotation.y = Math.PI;
+    rearPod.add(halo);
+  }
 
   // License plate bracket + European plate
   const plateHolder = new THREE.Mesh(
@@ -689,6 +811,28 @@ export function buildMotorcycleRig(
     steeringGroup.add(screen);
   }
 
+  // Front Clignotants (Left +X & Right -X Turn Signals) on procedural steering forks
+  for (const side of [-1, 1]) {
+    const blinkerMat = side === 1 ? leftBlinkerMat : rightBlinkerMat;
+    const haloMat = side === 1 ? leftBlinkerHaloMat : rightBlinkerHaloMat;
+    const frontPod = new THREE.Group();
+    frontPod.position.set(side * 0.195, -0.02, 0.17);
+    steeringGroup.add(frontPod);
+
+    const housing = new THREE.Mesh(procBlinkerPodGeo, blinkerHousingMat);
+    housing.rotation.x = Math.PI / 2;
+    frontPod.add(housing);
+
+    const lens = new THREE.Mesh(procBlinkerLensGeo, blinkerMat);
+    lens.scale.set(1.0, 0.9, 0.75);
+    lens.position.z = 0.014;
+    frontPod.add(lens);
+
+    const halo = new THREE.Mesh(procHaloPlaneGeo, haloMat);
+    halo.position.z = 0.025;
+    frontPod.add(halo);
+  }
+
   // Front Fender & Front Wheel attached to fork lower end
   const frontWheelGroup = createWheel(0.145, true);
   frontWheelGroup.position.set(0, -0.66, 0.0);
@@ -707,6 +851,11 @@ export function buildMotorcycleRig(
   const proceduralMeshes = [...chassisGroup.children];
   let isDisposed = false;
   let loadedGltfRoot: THREE.Object3D | null = null;
+  let gltfFrontWheelPivot: THREE.Group | null = null;
+  let gltfRearWheelPivot: THREE.Group | null = null;
+  const klightStopMats: THREE.MeshStandardMaterial[] = [];
+  const klightLeftBlinkMats: THREE.MeshStandardMaterial[] = [];
+  const klightRightBlinkMats: THREE.MeshStandardMaterial[] = [];
 
   // --- Dynamic Headlight SpotLight & Subtle Volumetric Cone (Night / Tunnel) ---
   const headlightSpot = new THREE.SpotLight(0xfff4dc, 0, 75, Math.PI / 4.2, 0.52, 1.35);
@@ -737,12 +886,21 @@ export function buildMotorcycleRig(
   headlightBeamMesh.rotation.x = 0.05;
   chassisGroup.add(headlightBeamMesh);
 
+  // Subtle Rear Brake PointLight illuminating the rear tire & road when braking ("Feu de stop")
+  const brakePointLight = new THREE.PointLight(0xff1e1e, 0.15, 4.5, 2.0);
+  brakePointLight.position.set(0, spec.gltfModelUrl ? 0.61 : 0.88, spec.gltfModelUrl ? -1.07 : -1.03);
+  brakePointLight.castShadow = false;
+  chassisGroup.add(brakePointLight);
+
   // External Blender GLTF/GLB Asset Loader (e.g., Keeway K-Light 202 /models/klight.glb)
   // Plus authentic Keeway K-Light round electric-blue LCD speedometer & live reflective rétroviseurs
   // mounted directly on chassisGroup so they remain 100% visible in BOTH First-Person AND Third-Person!
   let klightLcdCanvas: HTMLCanvasElement | null = null;
   let klightLcdCtx: CanvasRenderingContext2D | null = null;
   let klightLcdTex: THREE.CanvasTexture | null = null;
+  let klightTireTex: THREE.CanvasTexture | null = null;
+  let klightFuelCapTex: THREE.CanvasTexture | null = null;
+  let klightMasterCylTex: THREE.CanvasTexture | null = null;
   let useMetricUnit = true;
 
   if (spec.gltfModelUrl) {
@@ -790,58 +948,64 @@ export function buildMotorcycleRig(
       new THREE.MeshBasicMaterial({
         map: klightLcdTex,
         toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
 
     const speedoPod = new THREE.Group();
-    // Flush directly over the exact measured klight.glb round gauge pod (center x=0, y=1.111, radius=0.058)
-    // Local +Z points toward rider (-Z bike), tilted upward 25° so top/center/bottom sit completely clear of GLB mesh
-    speedoPod.position.set(0, 1.112, 0.432);
+    // Flush cleanly over the measured klight.glb round gauge pod (slope ~33 deg, zero mesh overlap)
+    speedoPod.position.set(0, 1.116, 0.427);
     speedoPod.rotation.order = 'YXZ';
     speedoPod.rotation.y = Math.PI;
-    speedoPod.rotation.x = -0.44;
+    speedoPod.rotation.x = -0.56;
     klightCockpitGroup.add(speedoPod);
 
-    // Deep machined matte-black cylindrical housing cleanly enveloping the factory GLB pod
+    // Matte-black cylindrical housing tucked strictly behind the dial face (front cap at z = -0.002)
     const speedoBody = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.063, 0.058, 0.058, 36)),
+      trackGeo(new THREE.CylinderGeometry(0.060, 0.055, 0.044, 36)),
       bezelMat,
     );
     speedoBody.rotation.x = Math.PI / 2;
-    speedoBody.position.z = -0.027;
+    speedoBody.position.z = -0.024;
     speedoBody.castShadow = true;
     speedoPod.add(speedoBody);
 
     // Thick outer metallic circular bezel ring (matches K-Light photo silhouette)
     const speedoOuterBezel = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.057, 0.0078, 16, 40)),
+      trackGeo(new THREE.TorusGeometry(0.057, 0.0076, 16, 40)),
       bezelMat,
     );
-    speedoOuterBezel.position.z = 0.004;
+    speedoOuterBezel.position.z = 0.0046;
     speedoPod.add(speedoOuterBezel);
 
-    // Inner stepped black recess ring
+    // Inner stepped black recess ring (strictly in front of dial plane, clear of glass lens)
     const speedoInnerRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.051, 0.003, 12, 36)),
+      trackGeo(new THREE.TorusGeometry(0.0512, 0.0028, 12, 36)),
       innerBevelMat,
     );
-    speedoInnerRing.position.z = 0.0035;
+    speedoInnerRing.position.z = 0.0040;
     speedoPod.add(speedoInnerRing);
 
-    // Glowing electric-blue circular LCD display face
+    // Glowing electric-blue circular LCD display face (4.5mm clear of speedoBody cap -> zero Z-fighting)
     const speedoDial = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.052, 44)),
+      trackGeo(new THREE.CircleGeometry(0.0518, 44)),
       lcdScreenMat,
     );
-    speedoDial.position.z = 0.002;
+    speedoDial.position.z = 0.0025;
+    speedoDial.castShadow = false;
+    speedoDial.receiveShadow = false;
+    speedoDial.renderOrder = 2;
     speedoPod.add(speedoDial);
 
-    // Glossy protective curved glass cover catching real Mediterranean sun/sunset highlights
+    // Glossy protective curved glass cover cleanly above inner ring and bezel
     const speedoGlass = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.053, 36)),
+      trackGeo(new THREE.CircleGeometry(0.0525, 36)),
       lcdGlassLensMat,
     );
-    speedoGlass.position.z = 0.0065;
+    speedoGlass.position.z = 0.0086;
+    speedoGlass.renderOrder = 4;
     speedoPod.add(speedoGlass);
 
     // 2. Real Reflective Mirrors on Left & Right K-Light Rétroviseurs
@@ -893,6 +1057,272 @@ export function buildMotorcycleRig(
       mirrorPod.add(mirrorSheen);
     }
 
+    // 3. Keeway K-Light Right-Offset Chrome Fuel Tank Cap ("Bouchon de réservoir") + Details
+    // Exact photo-matched position on the right crown of the dark K-Light tank (-X = right side)
+    const fuelCapCanvas = document.createElement('canvas');
+    fuelCapCanvas.width = 256;
+    fuelCapCanvas.height = 256;
+    const fCtx = fuelCapCanvas.getContext('2d')!;
+    const fcGrad = fCtx.createRadialGradient(128, 128, 10, 128, 128, 128);
+    fcGrad.addColorStop(0.0, '#eef3f9');
+    fcGrad.addColorStop(0.55, '#cfd8e4');
+    fcGrad.addColorStop(0.88, '#aeb8c6');
+    fcGrad.addColorStop(1.0, '#7c8696');
+    fCtx.fillStyle = fcGrad;
+    fCtx.fillRect(0, 0, 256, 256);
+
+    // Subtle circular brushed steel grain + outer recessed seam
+    for (let r = 24; r < 124; r += 3) {
+      fCtx.strokeStyle = r % 6 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(40,48,60,0.08)';
+      fCtx.lineWidth = 1;
+      fCtx.beginPath();
+      fCtx.arc(128, 128, r, 0, Math.PI * 2);
+      fCtx.stroke();
+    }
+    fCtx.strokeStyle = 'rgba(22, 28, 36, 0.55)';
+    fCtx.lineWidth = 3;
+    fCtx.beginPath();
+    fCtx.arc(128, 128, 92, 0, Math.PI * 2);
+    fCtx.stroke();
+    fCtx.beginPath();
+    fCtx.arc(128, 128, 52, 0, Math.PI * 2);
+    fCtx.stroke();
+
+    // Subtle embossed OPEN / LOCK arrow markings matching real Keeway cap
+    fCtx.fillStyle = 'rgba(25, 32, 42, 0.72)';
+    fCtx.font = 'bold 13px sans-serif';
+    fCtx.textAlign = 'center';
+    fCtx.textBaseline = 'middle';
+    fCtx.fillText('OPEN', 128, 52);
+    fCtx.fillText('LOCK', 128, 204);
+
+    klightFuelCapTex = new THREE.CanvasTexture(fuelCapCanvas);
+    klightFuelCapTex.colorSpace = THREE.SRGBColorSpace;
+    klightFuelCapTex.anisotropy = isSoftwareGl ? 2 : 8;
+
+    const klightFuelCapFaceMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: klightFuelCapTex,
+        metalness: 0.92,
+        roughness: 0.16,
+        clearcoat: 0.6,
+      }),
+    );
+    const darkKeySlotMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x101318,
+        roughness: 0.6,
+        metalness: 0.4,
+      }),
+    );
+    const klightRubberSealMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x111317,
+        roughness: 0.85,
+        metalness: 0.05,
+      }),
+    );
+
+    const fuelCapAssembly = new THREE.Group();
+    fuelCapAssembly.position.set(-0.055, 0.927, 0.236);
+    fuelCapAssembly.rotation.order = 'YXZ';
+    fuelCapAssembly.rotation.set(-0.14, 0.0, 0.13);
+    klightCockpitGroup.add(fuelCapAssembly);
+
+    // Matte rubberized tank collar seal tucked cleanly into tank contour
+    const capSeal = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.043, 0.045, 0.008, 32)),
+      klightRubberSealMat,
+    );
+    capSeal.position.y = -0.001;
+    fuelCapAssembly.add(capSeal);
+
+    // Sculpted stepped mirror-chrome cap shell (LatheGeometry)
+    const capProfile = [
+      new THREE.Vector2(0.031, 0.0125),
+      new THREE.Vector2(0.037, 0.0135),
+      new THREE.Vector2(0.0405, 0.0105),
+      new THREE.Vector2(0.041, 0.0025),
+      new THREE.Vector2(0.039, 0.001),
+    ];
+    const capRimGeo = trackGeo(new THREE.LatheGeometry(capProfile, 36));
+    const capRim = new THREE.Mesh(capRimGeo, chromeMat);
+    capRim.castShadow = true;
+    capRim.receiveShadow = true;
+    fuelCapAssembly.add(capRim);
+
+    // Brushed metallic recessed center dial with radial lock markings
+    const capFace = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.0315, 0.0315, 0.003, 32)),
+      klightFuelCapFaceMat,
+    );
+    capFace.position.y = 0.0112;
+    fuelCapAssembly.add(capFace);
+
+    // Raised inner chrome keyhole barrel + protective shutter slot
+    const keyholeBoss = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.0135, 0.0145, 0.0042, 24)),
+      chromeMat,
+    );
+    keyholeBoss.position.y = 0.0135;
+    fuelCapAssembly.add(keyholeBoss);
+
+    const keyholeRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.0115, 0.0014, 8, 24)),
+      innerBevelMat,
+    );
+    keyholeRing.rotation.x = Math.PI / 2;
+    keyholeRing.position.y = 0.0156;
+    fuelCapAssembly.add(keyholeRing);
+
+    const keySlot = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.0024, 0.0018, 0.0105)),
+      darkKeySlotMat,
+    );
+    keySlot.position.y = 0.0158;
+    fuelCapAssembly.add(keySlot);
+
+    // Subtle front hinge tab lip on cap edge
+    const hingeTab = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.014, 0.005, 0.009)),
+      chromeMat,
+    );
+    hingeTab.position.set(0, 0.0095, 0.0405);
+    fuelCapAssembly.add(hingeTab);
+
+    // 4. Right Handlebar Hydraulic Brake Master Cylinder + Handlebar Clamp Hardware
+    const mcCanvas = document.createElement('canvas');
+    mcCanvas.width = 256;
+    mcCanvas.height = 160;
+    const mcCtx = mcCanvas.getContext('2d')!;
+    mcCtx.fillStyle = '#14171d';
+    mcCtx.fillRect(0, 0, 256, 160);
+    mcCtx.strokeStyle = '#262b35';
+    mcCtx.lineWidth = 4;
+    mcCtx.strokeRect(8, 8, 240, 144);
+    mcCtx.fillStyle = 'rgba(182, 190, 204, 0.58)';
+    mcCtx.font = 'bold 14px sans-serif';
+    mcCtx.textAlign = 'center';
+    mcCtx.fillText('WARNING', 128, 38);
+    mcCtx.font = '11px sans-serif';
+    mcCtx.fillText('USE ONLY DOT4', 128, 66);
+    mcCtx.fillText('BRAKE FLUID FROM A', 128, 84);
+    mcCtx.fillText('SEALED CONTAINER', 128, 102);
+    mcCtx.fillText('CLEAN FILLER CAP', 128, 122);
+
+    klightMasterCylTex = new THREE.CanvasTexture(mcCanvas);
+    klightMasterCylTex.colorSpace = THREE.SRGBColorSpace;
+    klightMasterCylTex.anisotropy = isSoftwareGl ? 2 : 8;
+
+    const mcTopMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: klightMasterCylTex,
+        roughness: 0.45,
+        metalness: 0.22,
+      }),
+    );
+
+    const masterCylGroup = new THREE.Group();
+    masterCylGroup.position.set(-0.248, 1.066, 0.442);
+    masterCylGroup.rotation.order = 'YXZ';
+    masterCylGroup.rotation.set(-0.06, 0.24, 0.06);
+    klightCockpitGroup.add(masterCylGroup);
+
+    const mcBody = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.056, 0.025, 0.036)),
+      innerBevelMat,
+    );
+    mcBody.castShadow = true;
+    masterCylGroup.add(mcBody);
+
+    const mcTopPlate = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(0.050, 0.031)),
+      mcTopMat,
+    );
+    mcTopPlate.rotation.x = -Math.PI / 2;
+    mcTopPlate.position.y = 0.0128;
+    masterCylGroup.add(mcTopPlate);
+
+    const mcScrewGeo = trackGeo(new THREE.CylinderGeometry(0.0024, 0.0024, 0.0018, 12));
+    for (const sx of [-0.021, 0.021]) {
+      const screw = new THREE.Mesh(mcScrewGeo, chromeMat);
+      screw.position.set(sx, 0.0132, sx < 0 ? 0.010 : -0.010);
+      masterCylGroup.add(screw);
+    }
+
+    // 4 Chrome Socket-Head Allen Bolts on Handlebar Clamps
+    const allenBoltGeo = trackGeo(new THREE.CylinderGeometry(0.0042, 0.0042, 0.004, 12));
+    const allenRecessGeo = trackGeo(new THREE.CylinderGeometry(0.0021, 0.0021, 0.0015, 6));
+    for (const bx of [-0.028, 0.028]) {
+      for (const [by, bz] of [
+        [1.070, 0.415],
+        [1.072, 0.440],
+      ]) {
+        const bolt = new THREE.Mesh(allenBoltGeo, chromeMat);
+        bolt.position.set(bx, by, bz);
+        bolt.rotation.x = -0.35;
+        klightCockpitGroup.add(bolt);
+
+        const recess = new THREE.Mesh(allenRecessGeo, darkKeySlotMat);
+        recess.position.set(bx, by + 0.0018, bz - 0.0006);
+        recess.rotation.x = -0.35;
+        klightCockpitGroup.add(recess);
+      }
+    }
+
+    // Polished Hexagonal Chrome Steering Stem Crown Nut & Washer
+    const crownWasher = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.0155, 0.0155, 0.0028, 20)),
+      chromeMat,
+    );
+    crownWasher.position.set(0, 1.022, 0.384);
+    crownWasher.rotation.x = -0.42;
+    klightCockpitGroup.add(crownWasher);
+
+    const crownNut = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.0065, 6)),
+      chromeMat,
+    );
+    crownNut.position.set(0, 1.025, 0.382);
+    crownNut.rotation.x = -0.42;
+    klightCockpitGroup.add(crownNut);
+
+    // Fork-Tube Chrome Top Hex Plugs flanking triple clamp
+    for (const side of [-1, 1]) {
+      const forkCap = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.0125, 0.0125, 0.005, 6)),
+        chromeMat,
+      );
+      forkCap.position.set(side * 0.088, 1.045, 0.405);
+      forkCap.rotation.x = -0.42;
+      klightCockpitGroup.add(forkCap);
+    }
+
+    // 5. Invisible-when-off optical glow halos flush on the real klight.glb stop & clignotant lenses
+    const klightStopHalo = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(0.28, 0.17)),
+      brakeHaloMat,
+    );
+    klightStopHalo.position.set(0.001, 0.610, -1.008);
+    klightStopHalo.rotation.y = Math.PI;
+    klightCockpitGroup.add(klightStopHalo);
+
+    const klHaloGeo = trackGeo(new THREE.PlaneGeometry(0.16, 0.16));
+    for (const side of [-1, 1]) {
+      const haloMat = side === 1 ? leftBlinkerHaloMat : rightBlinkerHaloMat;
+
+      // Flush on real klight.glb front clignotant lens
+      const fHalo = new THREE.Mesh(klHaloGeo, haloMat);
+      fHalo.position.set(side * 0.188, 0.942, 0.605);
+      klightCockpitGroup.add(fHalo);
+
+      // Flush on real klight.glb rear clignotant lens
+      const rHalo = new THREE.Mesh(klHaloGeo, haloMat);
+      rHalo.position.set(side * 0.116, 0.568, -1.001);
+      rHalo.rotation.y = Math.PI;
+      klightCockpitGroup.add(rHalo);
+    }
+
     const loader = new GLTFLoader();
     loader.load(
       spec.gltfModelUrl,
@@ -923,27 +1353,590 @@ export function buildMotorcycleRig(
         const center = new THREE.Vector3();
         scaledBox.getCenter(center);
         model.position.set(-center.x, -scaledBox.min.y, -center.z);
+        model.updateMatrixWorld(true);
 
-        // Enable shadows & crisp PBR reflections while preserving factory GLB textures
+        // Exact measured axle centers of klight.glb (RMS circle fit < 1.9mm):
+        // Note: klight.glb uses KHR_mesh_quantization (Int16/Int8 normalized attributes), so we must
+        // de-normalize into Float32 arrays instead of calling BufferGeometry.applyMatrix4 directly.
+        const FRONT_AXLE_Y = 0.324;
+        const FRONT_AXLE_Z = 0.752;
+        const FRONT_TIRE_R = 0.323; // Rests flush at y = 0.001m, tucked cleanly under front fender
+
+        const REAR_AXLE_Y = 0.296;
+        const REAR_AXLE_Z = -0.660;
+        const REAR_TIRE_R = 0.296; // Rests flush at y = 0.000m, tucked cleanly under rear fender
+
+        const tmpPos = new THREE.Vector3();
+        const tmpNorm = new THREE.Vector3();
+        const normMat = new THREE.Matrix3();
+
+        const buildBodyGeo = (
+          vertCount: number,
+          bakedPositions: Float32Array,
+          bakedNormals: Float32Array | null,
+          srcGeo: THREE.BufferGeometry,
+          triIndices: number[],
+        ): THREE.BufferGeometry => {
+          const remap = new Int32Array(vertCount).fill(-1);
+          const keptVerts: number[] = [];
+          const newIndices = new Uint32Array(triIndices.length);
+
+          for (let i = 0; i < triIndices.length; i += 1) {
+            const oldV = triIndices[i];
+            let mapped = remap[oldV];
+            if (mapped === -1) {
+              mapped = keptVerts.length;
+              remap[oldV] = mapped;
+              keptVerts.push(oldV);
+            }
+            newIndices[i] = mapped;
+          }
+
+          const outGeo = new THREE.BufferGeometry();
+          const newVertCount = keptVerts.length;
+
+          const outPos = new Float32Array(newVertCount * 3);
+          for (let k = 0; k < newVertCount; k += 1) {
+            const vBase = keptVerts[k] * 3;
+            const dBase = k * 3;
+            outPos[dBase] = bakedPositions[vBase];
+            outPos[dBase + 1] = bakedPositions[vBase + 1];
+            outPos[dBase + 2] = bakedPositions[vBase + 2];
+          }
+          outGeo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+
+          if (bakedNormals) {
+            const outNorm = new Float32Array(newVertCount * 3);
+            for (let k = 0; k < newVertCount; k += 1) {
+              const vBase = keptVerts[k] * 3;
+              const dBase = k * 3;
+              outNorm[dBase] = bakedNormals[vBase];
+              outNorm[dBase + 1] = bakedNormals[vBase + 1];
+              outNorm[dBase + 2] = bakedNormals[vBase + 2];
+            }
+            outGeo.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+          }
+
+          for (const attrName of Object.keys(srcGeo.attributes)) {
+            if (attrName === 'position' || attrName === 'normal') continue;
+            const srcAttr = srcGeo.getAttribute(attrName);
+            if (!srcAttr) continue;
+            const itemSize = srcAttr.itemSize;
+            const dstArr = new Float32Array(newVertCount * itemSize);
+            for (let k = 0; k < newVertCount; k += 1) {
+              const vIdx = keptVerts[k];
+              const dBase = k * itemSize;
+              dstArr[dBase] = srcAttr.getX(vIdx);
+              if (itemSize >= 2) dstArr[dBase + 1] = srcAttr.getY(vIdx);
+              if (itemSize >= 3) dstArr[dBase + 2] = srcAttr.getZ(vIdx);
+              if (itemSize >= 4) dstArr[dBase + 3] = srcAttr.getW(vIdx);
+            }
+            outGeo.setAttribute(attrName, new THREE.BufferAttribute(dstArr, itemSize));
+          }
+
+          outGeo.setIndex(new THREE.BufferAttribute(newIndices, 1));
+          outGeo.computeBoundingBox();
+          outGeo.computeBoundingSphere();
+          return outGeo;
+        };
+
+        const bodyGroup = new THREE.Group();
+
         model.traverse((node) => {
-          if (node instanceof THREE.Mesh) {
-            node.castShadow = true;
-            node.receiveShadow = true;
-            const mats = Array.isArray(node.material) ? node.material : [node.material];
-            for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) {
-                m.envMapIntensity = 1.15;
-                if (m.map) {
-                  m.map.anisotropy = isSoftwareGl ? 2 : 8;
-                  m.map.needsUpdate = true;
-                }
-                m.needsUpdate = true;
+          if (!(node instanceof THREE.Mesh)) return;
+
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.envMapIntensity = 1.15;
+              if (m.map) {
+                m.map.anisotropy = isSoftwareGl ? 2 : 8;
+                m.map.needsUpdate = true;
               }
+              m.needsUpdate = true;
             }
           }
+
+          const srcGeo = node.geometry as THREE.BufferGeometry;
+          const posAttr = srcGeo.getAttribute('position');
+          if (!posAttr) return;
+
+          const vertCount = posAttr.count;
+          const bakedPositions = new Float32Array(vertCount * 3);
+          for (let v = 0; v < vertCount; v += 1) {
+            tmpPos.fromBufferAttribute(posAttr, v).applyMatrix4(node.matrixWorld);
+            const b = v * 3;
+            bakedPositions[b] = tmpPos.x;
+            bakedPositions[b + 1] = tmpPos.y;
+            bakedPositions[b + 2] = tmpPos.z;
+          }
+
+          const normAttr = srcGeo.getAttribute('normal');
+          let bakedNormals: Float32Array | null = null;
+          if (normAttr) {
+            bakedNormals = new Float32Array(vertCount * 3);
+            normMat.getNormalMatrix(node.matrixWorld);
+            for (let v = 0; v < vertCount; v += 1) {
+              tmpNorm.fromBufferAttribute(normAttr, v).applyMatrix3(normMat).normalize();
+              const b = v * 3;
+              bakedNormals[b] = tmpNorm.x;
+              bakedNormals[b + 1] = tmpNorm.y;
+              bakedNormals[b + 2] = tmpNorm.z;
+            }
+          }
+
+          const indexAttr = srcGeo.getIndex();
+          const triVertCount = indexAttr ? indexAttr.count : vertCount;
+          const bodyTris: number[] = [];
+          const stopLampTris: number[] = [];
+          const leftBlinkTris: number[] = [];
+          const rightBlinkTris: number[] = [];
+
+          for (let i = 0; i + 2 < triVertCount; i += 3) {
+            const ia = indexAttr ? indexAttr.getX(i) : i;
+            const ib = indexAttr ? indexAttr.getX(i + 1) : i + 1;
+            const ic = indexAttr ? indexAttr.getX(i + 2) : i + 2;
+
+            const ba = ia * 3;
+            const bb = ib * 3;
+            const bc = ic * 3;
+            const ax = bakedPositions[ba];
+            const ay = bakedPositions[ba + 1];
+            const az = bakedPositions[ba + 2];
+            const bx = bakedPositions[bb];
+            const by = bakedPositions[bb + 1];
+            const bz = bakedPositions[bb + 2];
+            const cxv = bakedPositions[bc];
+            const cyv = bakedPositions[bc + 1];
+            const czv = bakedPositions[bc + 2];
+
+            const cx = (ax + bx + cxv) / 3;
+            const cy = (ay + by + cyv) / 3;
+            const cz = (az + bz + czv) / 3;
+
+            const rf = Math.hypot(cy - FRONT_AXLE_Y, cz - FRONT_AXLE_Z);
+            const rr = Math.hypot(cy - REAR_AXLE_Y, cz - REAR_AXLE_Z);
+
+            // Cleanly strip 100% of the static scanned front & rear wheels without touching forks,
+            // fenders, swingarm, or exhaust so bespoke circular cruiser wheels spin with zero wobble or seams.
+            const frontMaxR = cy > 0.54 ? 0.319 : 0.324;
+            const frontHalfW = rf < 0.22 ? 0.056 : 0.062;
+            const isFrontWheelTri = rf < frontMaxR && Math.abs(cx) < frontHalfW;
+
+            const rearMaxR = cy > 0.43 ? 0.296 : 0.304;
+            const rearHalfW =
+              rr < 0.18 && cy > 0.22
+                ? 0.086
+                : cz < -0.66 || cy < 0.24
+                  ? 0.112
+                  : 0.105;
+            const isRearWheelTri = rr < rearMaxR && Math.abs(cx) < rearHalfW;
+
+            if (isFrontWheelTri || isRearWheelTri) continue;
+
+            // Split out existing factory K-Light stop lamp & front/rear blinker lenses so they glow directly
+            const ux = bx - ax;
+            const uy = by - ay;
+            const vx = cxv - ax;
+            const vy = cyv - ay;
+            const uz = bz - az;
+            const vz = czv - az;
+            const fnx = uy * vz - uz * vy;
+            const fny = uz * vx - ux * vz;
+            const fnzRaw = ux * vy - uy * vx;
+            const fnLen = Math.hypot(fnx, fny, fnzRaw) || 1;
+            const fnz = fnzRaw / fnLen;
+
+            const isStopLens =
+              Math.abs(cx) < 0.044 && cy > 0.556 && cy < 0.642 && cz < -0.968 && fnz < 0.25;
+            const isRearLeftBlink =
+              cx > 0.104 && cx < 0.145 && cy > 0.530 && cy < 0.615 && cz < -0.962 && fnz < 0.25;
+            const isFrontLeftBlink =
+              cx > 0.148 && cx < 0.218 && cy > 0.895 && cy < 0.980 && cz > 0.562 && cz < 0.605 && fnz > -0.25;
+            const isRearRightBlink =
+              cx < -0.104 && cx > -0.145 && cy > 0.530 && cy < 0.615 && cz < -0.962 && fnz < 0.25;
+            const isFrontRightBlink =
+              cx < -0.148 && cx > -0.218 && cy > 0.895 && cy < 0.980 && cz > 0.562 && cz < 0.605 && fnz > -0.25;
+
+            if (isStopLens) {
+              stopLampTris.push(ia, ib, ic);
+            } else if (isRearLeftBlink || isFrontLeftBlink) {
+              leftBlinkTris.push(ia, ib, ic);
+            } else if (isRearRightBlink || isFrontRightBlink) {
+              rightBlinkTris.push(ia, ib, ic);
+            } else {
+              bodyTris.push(ia, ib, ic);
+            }
+          }
+
+          if (bodyTris.length > 0) {
+            const mBody = new THREE.Mesh(
+              buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, bodyTris),
+              node.material,
+            );
+            mBody.castShadow = true;
+            mBody.receiveShadow = true;
+            bodyGroup.add(mBody);
+          }
+
+          const cloneLampMaterial = (
+            emissiveHex: number,
+            initialIntensity: number,
+            bucket: THREE.MeshStandardMaterial[],
+          ): THREE.Material | THREE.Material[] => {
+            const makeCloned = (src: THREE.Material): THREE.Material => {
+              if (src instanceof THREE.MeshStandardMaterial) {
+                const cloned = src.clone();
+                cloned.emissive = new THREE.Color(emissiveHex);
+                cloned.emissiveIntensity = initialIntensity;
+                cloned.needsUpdate = true;
+                bucket.push(cloned);
+                return cloned;
+              }
+              return src;
+            };
+            return Array.isArray(node.material) ? node.material.map(makeCloned) : makeCloned(node.material);
+          };
+
+          if (stopLampTris.length > 0) {
+            const mStop = new THREE.Mesh(
+              buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, stopLampTris),
+              cloneLampMaterial(0xff1414, 0.72, klightStopMats),
+            );
+            bodyGroup.add(mStop);
+          }
+
+          if (leftBlinkTris.length > 0) {
+            const mLeft = new THREE.Mesh(
+              buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, leftBlinkTris),
+              cloneLampMaterial(0xff9200, 0.0, klightLeftBlinkMats),
+            );
+            bodyGroup.add(mLeft);
+          }
+
+          if (rightBlinkTris.length > 0) {
+            const mRight = new THREE.Mesh(
+              buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, rightBlinkTris),
+              cloneLampMaterial(0xff9200, 0.0, klightRightBlinkMats),
+            );
+            bodyGroup.add(mRight);
+          }
+
+          srcGeo.dispose();
         });
 
-        modelWrapper.add(model);
+        // Procedural Cruiser Tire Tread & Sidewall Texture (seamless 360° wrap)
+        const tireCanvas = document.createElement('canvas');
+        tireCanvas.width = 512;
+        tireCanvas.height = 256;
+        const tCtx = tireCanvas.getContext('2d')!;
+        tCtx.fillStyle = '#1b1e23';
+        tCtx.fillRect(0, 0, 512, 256);
+
+        // Dark sidewall bands + faint mold rib
+        tCtx.fillStyle = '#15171c';
+        tCtx.fillRect(0, 0, 512, 64);
+        tCtx.fillRect(0, 192, 512, 64);
+
+        tCtx.strokeStyle = '#252932';
+        tCtx.lineWidth = 2;
+        tCtx.beginPath();
+        tCtx.moveTo(0, 52);
+        tCtx.lineTo(512, 52);
+        tCtx.moveTo(0, 204);
+        tCtx.lineTo(512, 204);
+        tCtx.stroke();
+
+        // Center circumferential cruiser water-shedding groove
+        tCtx.fillStyle = '#0c0e11';
+        tCtx.fillRect(0, 125, 512, 6);
+
+        // 22 angled cruiser V-sipes around circumference (seamless periodic)
+        const treads = 22;
+        const stepX = 512 / treads;
+        for (let i = -1; i <= treads + 1; i += 1) {
+          const x0 = i * stepX;
+          tCtx.strokeStyle = '#0c0e11';
+          tCtx.lineWidth = 4.5;
+          tCtx.lineCap = 'round';
+          tCtx.beginPath();
+          tCtx.moveTo(x0, 123);
+          tCtx.lineTo(x0 + stepX * 0.65, 76);
+          tCtx.moveTo(x0 + stepX * 0.5, 133);
+          tCtx.lineTo(x0 + stepX * 1.15, 180);
+          tCtx.stroke();
+
+          // Subtle sidewall speed ribs
+          tCtx.strokeStyle = 'rgba(42, 47, 56, 0.5)';
+          tCtx.lineWidth = 2;
+          tCtx.beginPath();
+          tCtx.moveTo(x0, 22);
+          tCtx.lineTo(x0 + 4, 46);
+          tCtx.moveTo(x0, 234);
+          tCtx.lineTo(x0 + 4, 210);
+          tCtx.stroke();
+        }
+
+        // Tiny authentic tire-balance dot on sidewall for subtle spin cue
+        tCtx.fillStyle = '#6c7482';
+        tCtx.beginPath();
+        tCtx.arc(128, 38, 3, 0, Math.PI * 2);
+        tCtx.arc(128, 218, 3, 0, Math.PI * 2);
+        tCtx.fill();
+
+        klightTireTex = new THREE.CanvasTexture(tireCanvas);
+        klightTireTex.wrapS = THREE.RepeatWrapping;
+        klightTireTex.colorSpace = THREE.SRGBColorSpace;
+        klightTireTex.anisotropy = isSoftwareGl ? 2 : 8;
+
+        const klightTireMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            map: klightTireTex,
+            roughness: 0.84,
+            metalness: 0.04,
+          }),
+        );
+        const klightAlloyMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(customization.rimColor),
+            roughness: 0.25,
+            metalness: 0.78,
+          }),
+        );
+        rimMaterials.push(klightAlloyMat);
+
+        const klightLipAccentMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xd9e0eb,
+            roughness: 0.16,
+            metalness: 0.92,
+          }),
+        );
+        const klightRotorMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xbcc4cf,
+            roughness: 0.22,
+            metalness: 0.92,
+          }),
+        );
+        const klightCarrierMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x20252e,
+            roughness: 0.38,
+            metalness: 0.65,
+          }),
+        );
+
+        const createKLightCruiserWheel = (
+          outerR: number,
+          tireW: number,
+          rimR: number,
+          discSide: -1 | 1,
+          discR: number,
+          includeSprocket: boolean,
+        ): THREE.Group => {
+          const wg = new THREE.Group();
+          const hw = tireW * 0.5;
+          const rimHW = hw * 0.84;
+
+          // 1. Sculpted Radial Cruiser Tire (LatheGeometry rotated onto X axle)
+          const tirePts = [
+            new THREE.Vector2(rimR - 0.008, -rimHW),
+            new THREE.Vector2(rimR + (outerR - rimR) * 0.42, -hw * 0.94),
+            new THREE.Vector2(rimR + (outerR - rimR) * 0.76, -hw),
+            new THREE.Vector2(outerR - 0.015, -hw * 0.66),
+            new THREE.Vector2(outerR - 0.003, -hw * 0.26),
+            new THREE.Vector2(outerR, 0),
+            new THREE.Vector2(outerR - 0.003, hw * 0.26),
+            new THREE.Vector2(outerR - 0.015, hw * 0.66),
+            new THREE.Vector2(rimR + (outerR - rimR) * 0.76, hw),
+            new THREE.Vector2(rimR + (outerR - rimR) * 0.42, hw * 0.94),
+            new THREE.Vector2(rimR - 0.008, rimHW),
+          ];
+          const tireGeo = trackGeo(new THREE.LatheGeometry(tirePts, 48));
+          tireGeo.rotateZ(Math.PI / 2);
+          const tireMesh = new THREE.Mesh(tireGeo, klightTireMat);
+          tireMesh.castShadow = true;
+          tireMesh.receiveShadow = true;
+          wg.add(tireMesh);
+
+          // 2. Stepped Satin-Black Alloy Rim Barrel + CNC Machined Outer Lip Pinstripe
+          const rimPts = [
+            new THREE.Vector2(rimR - 0.018, -rimHW * 0.65),
+            new THREE.Vector2(rimR - 0.014, -rimHW * 0.98),
+            new THREE.Vector2(rimR + 0.004, -rimHW),
+            new THREE.Vector2(rimR + 0.004, rimHW),
+            new THREE.Vector2(rimR - 0.014, rimHW * 0.98),
+            new THREE.Vector2(rimR - 0.018, rimHW * 0.65),
+          ];
+          const rimBarrelGeo = trackGeo(new THREE.LatheGeometry(rimPts, 48));
+          rimBarrelGeo.rotateZ(Math.PI / 2);
+          const rimBarrel = new THREE.Mesh(rimBarrelGeo, klightAlloyMat);
+          rimBarrel.castShadow = true;
+          wg.add(rimBarrel);
+
+          // Twin thin machined alloy pinstripes along outer rim lip
+          const pinGeo = trackGeo(new THREE.TorusGeometry(rimR + 0.002, 0.0022, 8, 48));
+          for (const side of [-1, 1]) {
+            const pin = new THREE.Mesh(pinGeo, klightLipAccentMat);
+            pin.rotation.y = Math.PI / 2;
+            pin.position.x = side * (rimHW * 0.94);
+            wg.add(pin);
+          }
+
+          // 3. Machined Center Hub + 5 Chrome Flange Bolts + Valve Stem
+          const hubW = Math.min(tireW * 0.88, 0.115);
+          const hubMesh = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.052, 0.052, hubW, 24)),
+            klightAlloyMat,
+          );
+          hubMesh.rotation.z = Math.PI / 2;
+          wg.add(hubMesh);
+
+          const axleCap = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.022, 0.022, hubW + 0.012, 16)),
+            klightLipAccentMat,
+          );
+          axleCap.rotation.z = Math.PI / 2;
+          wg.add(axleCap);
+
+          const boltGeo = trackGeo(new THREE.CylinderGeometry(0.004, 0.004, 0.006, 6));
+          for (const side of [-1, 1]) {
+            for (let b = 0; b < 5; b += 1) {
+              const ba = (b / 5) * Math.PI * 2;
+              const bolt = new THREE.Mesh(boltGeo, klightLipAccentMat);
+              bolt.rotation.z = Math.PI / 2;
+              bolt.position.set(
+                side * (hubW * 0.5 + 0.002),
+                Math.sin(ba) * 0.036,
+                Math.cos(ba) * 0.036,
+              );
+              wg.add(bolt);
+            }
+          }
+
+          const valveStem = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(0.0028, 0.0032, 0.016, 8)),
+            klightLipAccentMat,
+          );
+          valveStem.position.set(rimHW * 0.25, rimR - 0.022, 0);
+          valveStem.rotation.z = -0.35;
+          wg.add(valveStem);
+
+          // 4. 10 Cast-Alloy Cruiser Split-V Spokes (5 V-pairs seated flush from hub to rim)
+          const rInner = 0.046;
+          const rOuter = rimR - 0.008;
+          const spokeDy = rOuter - rInner;
+          const spokeDz = 0.032; // +32mm outer splay per branch from hub root to rim seat
+          const spokeLen = Math.hypot(spokeDy, spokeDz) + 0.008;
+          const spokeGeo = trackGeo(
+            new THREE.BoxGeometry(Math.min(0.022, tireW * 0.24), spokeLen, 0.0135),
+          );
+          for (let i = 0; i < 5; i += 1) {
+            const baseAngle = (i / 5) * Math.PI * 2;
+            for (const branch of [-1, 1]) {
+              const spokePivot = new THREE.Group();
+              spokePivot.rotation.x = baseAngle;
+              const sp = new THREE.Mesh(spokeGeo, klightAlloyMat);
+              const zRoot = branch * 0.012;
+              const zTip = branch * (0.012 + spokeDz);
+              sp.position.set(0, (rInner + rOuter) * 0.5, (zRoot + zTip) * 0.5);
+              sp.rotation.x = Math.atan2(zTip - zRoot, spokeDy);
+              sp.castShadow = true;
+              spokePivot.add(sp);
+              wg.add(spokePivot);
+            }
+          }
+
+          // 5. Slotted Stainless Brake Disc Rotor + Carrier
+          const discX = discSide * Math.min(hw + 0.004, hubW * 0.5 + 0.004);
+          const rotorGroup = new THREE.Group();
+          rotorGroup.position.x = discX;
+
+          const carrier = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(discR * 0.68, discR * 0.68, 0.005, 24)),
+            klightCarrierMat,
+          );
+          carrier.rotation.z = Math.PI / 2;
+          rotorGroup.add(carrier);
+
+          const frictionRingGeo = trackGeo(new THREE.RingGeometry(discR * 0.66, discR, 36));
+          const rotorTrack = new THREE.Mesh(frictionRingGeo, klightRotorMat);
+          rotorTrack.rotation.y = Math.PI / 2;
+          rotorTrack.position.x = discSide * 0.0028;
+          rotorGroup.add(rotorTrack);
+
+          const rotorTrackBack = new THREE.Mesh(frictionRingGeo, klightRotorMat);
+          rotorTrackBack.rotation.y = -Math.PI / 2;
+          rotorTrackBack.position.x = -discSide * 0.0028;
+          rotorGroup.add(rotorTrackBack);
+
+          const rotorEdge = new THREE.Mesh(
+            trackGeo(new THREE.CylinderGeometry(discR, discR, 0.0055, 36, 1, true)),
+            klightRotorMat,
+          );
+          rotorEdge.rotation.z = Math.PI / 2;
+          rotorGroup.add(rotorEdge);
+
+          // 10 crisp radial cooling slot accents on the steel brake track so rotor spin is sharp
+          const slotGeo = trackGeo(new THREE.BoxGeometry(0.007, 0.018, 0.006));
+          for (let s = 0; s < 10; s += 1) {
+            const sa = (s / 10) * Math.PI * 2;
+            const slot = new THREE.Mesh(slotGeo, klightCarrierMat);
+            slot.position.set(0, Math.sin(sa) * (discR * 0.83), Math.cos(sa) * (discR * 0.83));
+            slot.rotation.x = sa + 0.3;
+            rotorGroup.add(slot);
+          }
+          wg.add(rotorGroup);
+
+          // 6. Optional Rear Chain Drive Sprocket on opposite left side
+          if (includeSprocket) {
+            const spkX = -discSide * Math.min(hw + 0.002, hubW * 0.5 + 0.002);
+            const spk = new THREE.Mesh(
+              trackGeo(new THREE.CylinderGeometry(0.106, 0.106, 0.006, 28)),
+              klightCarrierMat,
+            );
+            spk.rotation.z = Math.PI / 2;
+            spk.position.x = spkX;
+            wg.add(spk);
+
+            const spkTeethRing = new THREE.Mesh(
+              trackGeo(new THREE.TorusGeometry(0.108, 0.004, 6, 32)),
+              klightLipAccentMat,
+            );
+            spkTeethRing.rotation.y = Math.PI / 2;
+            spkTeethRing.position.x = spkX;
+            wg.add(spkTeethRing);
+          }
+
+          return wg;
+        };
+
+        const frontWheelGroupGltf = createKLightCruiserWheel(
+          FRONT_TIRE_R,
+          0.098,
+          0.214,
+          -1,
+          0.144,
+          false,
+        );
+        frontWheelGroupGltf.position.set(0, FRONT_AXLE_Y, FRONT_AXLE_Z);
+
+        const rearWheelGroupGltf = createKLightCruiserWheel(
+          REAR_TIRE_R,
+          0.162,
+          0.188,
+          1,
+          0.118,
+          true,
+        );
+        rearWheelGroupGltf.position.set(0, REAR_AXLE_Y, REAR_AXLE_Z);
+
+        modelWrapper.add(bodyGroup);
+        modelWrapper.add(frontWheelGroupGltf);
+        modelWrapper.add(rearWheelGroupGltf);
+        gltfFrontWheelPivot = frontWheelGroupGltf;
+        gltfRearWheelPivot = rearWheelGroupGltf;
         loadedGltfRoot = modelWrapper;
         chassisGroup.add(modelWrapper);
 
@@ -1113,23 +2106,27 @@ export function buildMotorcycleRig(
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText(useMetricUnit ? 'km' : 'mi', cx + 62, 163);
 
-    // 4. Giant Crisp 7-Segment Digital Speed Readout (Visually Centered in Dial)
+    // 4. Giant Crisp 7-Segment Digital Speed Readout (Fixed right-aligned 3-digit LCD matrix so digits never shift)
     const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
-    const speedStr = String(speedVal);
     const digitW = 54;
     const digitH = 104;
-    const digitGap = 15;
+    const digitGap = 14;
     const digitThick = 11.5;
     const ghost = 'rgba(3, 32, 64, 0.08)';
     const ink = '#031c36';
 
-    const numDigits = speedStr.length;
-    const totalW = numDigits * digitW + (numDigits - 1) * digitGap;
-    const startX = cx - totalW * 0.5 + 8;
+    const hundreds = speedVal >= 100 ? String(Math.floor(speedVal / 100) % 10) : '';
+    const tens = speedVal >= 10 ? String(Math.floor(speedVal / 10) % 10) : '';
+    const units = String(speedVal % 10);
+    const slots = [hundreds, tens, units];
+
+    // Anchor 3 slots cleanly across dial center (for 0..99, center the 2 main slots nicely; 1xx extends naturally left)
+    const twoDigitW = 2 * digitW + digitGap;
+    const tensX = cx - twoDigitW * 0.5 + 8;
+    const slotXs = [tensX - (digitW + digitGap), tensX, tensX + digitW + digitGap];
     const digitY = 192;
-    for (let d = 0; d < numDigits; d += 1) {
-      const dx = startX + d * (digitW + digitGap);
-      drawSevenSegDigit(ctx, speedStr[d], dx, digitY, digitW, digitH, digitThick, ink, ghost);
+    for (let s = 0; s < 3; s += 1) {
+      drawSevenSegDigit(ctx, slots[s], slotXs[s], digitY, digitW, digitH, digitThick, ink, ghost);
     }
 
     // Speed unit label neatly beneath speed digits
@@ -1184,7 +2181,7 @@ export function buildMotorcycleRig(
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Bright glowing cyan-white status LED at bottom-left (~7:20 o'clock, exact match to user's photo)
+    // Bright glowing indicator LEDs in lower crescent (cyan-blue indicator + green Neutral "N" glow when in Neutral!)
     const ledX = 182;
     const ledY = 408;
     const ledHalo = ctx.createRadialGradient(ledX, ledY, 4, ledX, ledY, 42);
@@ -1197,12 +2194,65 @@ export function buildMotorcycleRig(
     ctx.arc(ledX, ledY, 42, 0, Math.PI * 2);
     ctx.fill();
 
+    if (gearText === 'N') {
+      const nX = 294;
+      const nY = 422;
+      const nHalo = ctx.createRadialGradient(nX, nY, 3, nX, nY, 30);
+      nHalo.addColorStop(0.0, 'rgba(235, 255, 240, 1.0)');
+      nHalo.addColorStop(0.32, 'rgba(42, 245, 115, 0.95)');
+      nHalo.addColorStop(0.7, 'rgba(10, 195, 72, 0.42)');
+      nHalo.addColorStop(1.0, 'rgba(0, 150, 50, 0.0)');
+      ctx.fillStyle = nHalo;
+      ctx.beginPath();
+      ctx.arc(nX, nY, 30, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Turn signal indicator arrows (Clignotants) flanking the lower crescent
+    const leftArrowLit =
+      state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
+    const rightArrowLit =
+      state.turnSignalLit && (state.turnSignal === 'right' || state.turnSignal === 'hazard');
+
+    const drawDashArrow = (ax: number, ay: number, dir: -1 | 1, lit: boolean) => {
+      ctx.save();
+      if (lit) {
+        const g = ctx.createRadialGradient(ax, ay, 2, ax, ay, 22);
+        g.addColorStop(0, 'rgba(255, 215, 80, 0.95)');
+        g.addColorStop(0.5, 'rgba(255, 145, 0, 0.45)');
+        g.addColorStop(1, 'rgba(255, 130, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = lit ? '#ffbe2e' : 'rgba(120, 150, 180, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(ax + dir * 12, ay);
+      ctx.lineTo(ax - dir * 2, ay - 9);
+      ctx.lineTo(ax - dir * 2, ay - 4);
+      ctx.lineTo(ax - dir * 11, ay - 4);
+      ctx.lineTo(ax - dir * 11, ay + 4);
+      ctx.lineTo(ax - dir * 2, ay + 4);
+      ctx.lineTo(ax - dir * 2, ay + 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+    drawDashArrow(142, 412, -1, leftArrowLit);
+    drawDashArrow(370, 412, 1, rightArrowLit);
+
     ctx.restore();
 
     klightLcdTex.needsUpdate = true;
   };
 
   let tftTimer = 0;
+  let lastKlightSpeed = -1;
+  let lastKlightBars = -1;
+  let lastKlightGear = '';
+  let lastKlightOdo = '';
+  let lastKlightBlinkKey = '';
 
   const drawTft = (state: MotorcyclePhysicsState) => {
     tftCtx.fillStyle = '#090d14';
@@ -1266,6 +2316,7 @@ export function buildMotorcycleRig(
 
   const setSpeedUnit = (useMetric: boolean) => {
     useMetricUnit = useMetric;
+    lastKlightSpeed = -1;
   };
 
   const applyCustomization = (custom: BikeCustomization) => {
@@ -1300,12 +2351,41 @@ export function buildMotorcycleRig(
     // Rear swingarm articulation
     swingarmGroup.rotation.x = state.suspensionRear * 0.14;
 
-    // Wheel spin
+    // Wheel spin (both procedural wheels AND K-Light segmented GLB wheel pivots!)
     frontWheelGroup.rotation.x = state.wheelSpinRad;
     rearWheelGroup.rotation.x = state.wheelSpinRad;
+    if (gltfFrontWheelPivot) {
+      gltfFrontWheelPivot.rotation.x = state.wheelSpinRad * (0.32 / 0.323);
+    }
+    if (gltfRearWheelPivot) {
+      gltfRearWheelPivot.rotation.x = state.wheelSpinRad * (0.32 / 0.296);
+    }
 
-    // Brake light glow intensity (subtle when cruising, bright only when braking)
-    brakeLightMat.emissiveIntensity = state.brakeApplied > 0.08 ? 2.8 : 0.15;
+    // Brake light glow ("Feu de stop": bright red when braking, subtle running tail lamp when riding)
+    const isBraking = state.brakeApplied > 0.05;
+    const stopEmissive = isBraking ? 3.8 : 0.72;
+    brakeLightMat.emissiveIntensity = stopEmissive;
+    for (let i = 0; i < klightStopMats.length; i += 1) {
+      klightStopMats[i].emissiveIntensity = stopEmissive;
+    }
+    brakeHaloMat.opacity = isBraking ? Math.min(0.88, 0.42 + state.brakeApplied * 0.45) : 0.08;
+    brakePointLight.intensity = isBraking ? 2.6 * state.brakeApplied : 0.15;
+
+    // Left / Right / Hazard Clignotants (Amber Turn Signals)
+    const leftBlinkOn =
+      state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
+    const rightBlinkOn =
+      state.turnSignalLit && (state.turnSignal === 'right' || state.turnSignal === 'hazard');
+    leftBlinkerMat.emissiveIntensity = leftBlinkOn ? 3.8 : 0.06;
+    for (let i = 0; i < klightLeftBlinkMats.length; i += 1) {
+      klightLeftBlinkMats[i].emissiveIntensity = leftBlinkOn ? 3.8 : 0.0;
+    }
+    leftBlinkerHaloMat.opacity = leftBlinkOn ? 0.74 : 0.0;
+    rightBlinkerMat.emissiveIntensity = rightBlinkOn ? 3.8 : 0.06;
+    for (let i = 0; i < klightRightBlinkMats.length; i += 1) {
+      klightRightBlinkMats[i].emissiveIntensity = rightBlinkOn ? 3.8 : 0.0;
+    }
+    rightBlinkerHaloMat.opacity = rightBlinkOn ? 0.74 : 0.0;
 
     // Motorcycle headlight kept turned off (clean dusk silhouette, no white beam cone)
     headlightMat.emissiveIntensity = isNightOrTunnel ? 0.6 : 0;
@@ -1313,12 +2393,31 @@ export function buildMotorcycleRig(
     beamMat.opacity = 0;
     headlightBeamMesh.visible = false;
 
-    // Update live dashboard gauges (K-Light round blue LCD at ~20Hz, procedural TFT at ~15Hz)
+    // Update live dashboard gauges immediately whenever speed/RPM/gear/blinker changes (never skipping digits)
     tftTimer += 1;
-    if (klightLcdCtx && (tftTimer === 1 || tftTimer % 3 === 0)) {
-      drawKlightLcd(state);
+    if (klightLcdCtx) {
+      const kSpeed = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
+      const kBars = Math.round(Math.min(1, Math.max(0, state.rpm / spec.maxRpm)) * 24);
+      const kGear = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : String(state.gear);
+      const kOdo = (2695.0 + state.distanceTraveledKm).toFixed(1);
+      const kBlink = `${leftBlinkOn ? 1 : 0}${rightBlinkOn ? 1 : 0}`;
+      if (
+        tftTimer === 1 ||
+        kSpeed !== lastKlightSpeed ||
+        kBars !== lastKlightBars ||
+        kGear !== lastKlightGear ||
+        kOdo !== lastKlightOdo ||
+        kBlink !== lastKlightBlinkKey
+      ) {
+        lastKlightSpeed = kSpeed;
+        lastKlightBars = kBars;
+        lastKlightGear = kGear;
+        lastKlightOdo = kOdo;
+        lastKlightBlinkKey = kBlink;
+        drawKlightLcd(state);
+      }
     }
-    if (tftTimer === 1 || tftTimer % 4 === 0) {
+    if (tftTimer === 1 || tftTimer % 5 === 0) {
       drawTft(state);
     }
   };
@@ -1360,8 +2459,15 @@ export function buildMotorcycleRig(
           }
         });
       }
+      signalGlowTex.dispose();
+      klightFuelCapTex?.dispose();
+      klightMasterCylTex?.dispose();
+      klightTireTex?.dispose();
       klightLcdTex?.dispose();
       tftTex.dispose();
+      klightStopMats.forEach((m) => m.dispose());
+      klightLeftBlinkMats.forEach((m) => m.dispose());
+      klightRightBlinkMats.forEach((m) => m.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },
