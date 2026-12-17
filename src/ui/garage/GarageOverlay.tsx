@@ -73,9 +73,9 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
       </div>
 
       {/* Unified Bottom Showroom Dock (Zero center viewport occlusion) */}
-      <div className="pointer-events-auto self-center w-full max-w-[940px] rounded-2xl bg-[#090e18]/90 border border-white/15 p-4 flex flex-col gap-4">
+      <div className="pointer-events-auto self-center w-full max-w-[1140px] rounded-2xl bg-[#090e18]/90 border border-white/15 p-4 flex flex-col gap-4">
         {/* Motorcycle Fleet Selector */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-8 gap-2">
           {MOTORCYCLES.map((bike) => {
             const active = bike.id === customization.bikeId;
             return (

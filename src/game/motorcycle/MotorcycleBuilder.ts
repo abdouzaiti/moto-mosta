@@ -3,6 +3,9 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BikeCustomization, MotorcycleSpec } from '../../config/types';
 import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
+import { buildBmwM1000RR } from './BmwM1000RRBuilder';
+import { buildKawasakiZ1000 } from './KawasakiZ1000Builder';
+import { buildYamahaTMax530 } from './YamahaTMaxBuilder';
 
 export interface BuiltMotorcycleRig {
   root: THREE.Group;
@@ -37,6 +40,16 @@ export function buildMotorcycleRig(
   textures: ProceduralTexturePack,
   isSoftwareGl: boolean,
 ): BuiltMotorcycleRig {
+  if (spec.id === 'bmw_m1000rr') {
+    return buildBmwM1000RR(spec, customization, textures, isSoftwareGl);
+  }
+  if (spec.id === 'kawasaki_z1000') {
+    return buildKawasakiZ1000(spec, customization, textures, isSoftwareGl);
+  }
+  if (spec.id === 'yamaha_tmax_530') {
+    return buildYamahaTMax530(spec, customization, textures, isSoftwareGl);
+  }
+
   const root = new THREE.Group();
   root.name = `Motorcycle_${spec.id}`;
 

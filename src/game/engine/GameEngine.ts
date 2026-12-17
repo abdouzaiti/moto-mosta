@@ -195,6 +195,7 @@ export class GameEngine {
     this.riderRig.setFirstPerson(this.cameraController.mode === 'first_person');
     this.bikeRig.chassisGroup.add(this.riderRig.root);
     this.scene.add(this.bikeRig.root);
+    this.bikeRig.updateFromPhysics(this.controller.state, false);
 
     // 8. Audio & Input Systems
     this.audioEngine = new AudioEngine();
@@ -363,6 +364,7 @@ export class GameEngine {
         this.gameMode === 'riding' && this.cameraController.mode === 'first_person',
       );
       this.scene.add(this.bikeRig.root);
+      this.bikeRig.updateFromPhysics(this.controller.state, false);
     } else {
       this.bikeRig.applyCustomization(custom);
     }

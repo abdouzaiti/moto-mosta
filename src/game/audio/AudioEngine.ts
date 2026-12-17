@@ -250,10 +250,16 @@ export class AudioEngine {
       }
     }
 
-    // Engine character multipliers per cylinder layout
+    // Engine character multipliers per cylinder layout (with ShiftCam on M 1000 RR and Sugomi growl on Z1000)
+    const isM1000RR = spec.id === 'bmw_m1000rr';
+    const isZ1000 = spec.id === 'kawasaki_z1000';
     const firingMult =
       spec.engineType === 'inline4'
-        ? 0.032
+        ? isM1000RR
+          ? 0.0345
+          : isZ1000
+            ? 0.0315
+            : 0.032
         : spec.engineType === 'triple'
           ? 0.025
           : spec.engineType === 'vtwin'
@@ -262,26 +268,31 @@ export class AudioEngine {
 
     const harmonicRatio =
       spec.engineType === 'inline4'
-        ? 2.0
+        ? isM1000RR && state.rpm > 9500
+          ? 2.25
+          : isZ1000 && state.rpm > 6500
+            ? 2.12
+            : 2.0
         : spec.engineType === 'triple'
           ? 1.5
           : spec.engineType === 'vtwin'
             ? 1.33
             : 1.75;
 
-    const baseFreq = clamp(state.rpm * firingMult, 24, 520);
+    const baseFreq = clamp(state.rpm * firingMult, 24, 580);
     const rpmNorm = clamp(state.rpm / spec.maxRpm, 0, 1);
 
     this.oscPrimary?.frequency.setTargetAtTime(baseFreq, t, 0.035);
     this.oscHarmonic?.frequency.setTargetAtTime(baseFreq * harmonicRatio, t, 0.035);
     this.oscSub?.frequency.setTargetAtTime(baseFreq * 0.5, t, 0.035);
 
-    // Exhaust muffler opens up under throttle + tunnel reverb resonance boost
+    // Exhaust muffler opens up under throttle + ShiftCam top-end / Sugomi intake growl + tunnel resonance boost
     const tunnelBoost = state.isInTunnel ? 1.45 : 1.0;
-    const cutoff = (180 + rpmNorm * 1450 + state.throttleApplied * 950) * tunnelBoost;
-    this.exhaustFilter?.frequency.setTargetAtTime(clamp(cutoff, 140, 3600), t, 0.04);
+    const topEndOpen = isM1000RR && state.rpm > 9500 ? 450 : isZ1000 && state.rpm > 6000 ? 320 : 0;
+    const cutoff = (180 + rpmNorm * 1450 + state.throttleApplied * 950 + topEndOpen) * tunnelBoost;
+    this.exhaustFilter?.frequency.setTargetAtTime(clamp(cutoff, 140, 4200), t, 0.04);
     this.exhaustResonator?.frequency.setTargetAtTime(
-      140 + rpmNorm * 340,
+      140 + rpmNorm * (isM1000RR ? 420 : isZ1000 ? 380 : 340),
       t,
       0.06,
     );
