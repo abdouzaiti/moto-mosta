@@ -461,7 +461,7 @@ export function buildSablettesBeach(
     rpGroup.add(grassRing);
 
     // 14 Glowing white uplight discs embedded in the green grass collar
-    const uplightGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10));
+    const uplightGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 20));
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2;
       const ul = new THREE.Mesh(uplightGeo, coolLedMat);
@@ -481,7 +481,7 @@ export function buildSablettesBeach(
     rpGroup.add(drum);
 
     const ledStripRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(drumRadius + 0.12, 0.075, 8, 48)),
+      trackGeo(new THREE.TorusGeometry(drumRadius + 0.12, 0.075, 16, 64)),
       coolLedMat,
     );
     ledStripRing.rotation.x = Math.PI / 2;
@@ -498,14 +498,14 @@ export function buildSablettesBeach(
 
     // Central tall white water jet column + 14 graceful arching parabolic water sprays!
     const centerJet = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.45, 0.85, 3.8, 14)),
+      trackGeo(new THREE.CylinderGeometry(0.45, 0.85, 3.8, 28)),
       fountainSprayMat,
     );
     centerJet.position.y = 3.35;
     rpGroup.add(centerJet);
 
     const crownSplash = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.85, 12, 10)),
+      trackGeo(new THREE.SphereGeometry(0.85, 24, 18)),
       fountainSprayMat,
     );
     crownSplash.position.y = 5.15;
@@ -523,7 +523,7 @@ export function buildSablettesBeach(
         new THREE.Vector3(cosA * 4.3, 1.5, sinA * 4.3),
       ]);
       const sprayTube = new THREE.Mesh(
-        trackGeo(new THREE.TubeGeometry(sprayCurve, 10, 0.075, 5, false)),
+        trackGeo(new THREE.TubeGeometry(sprayCurve, 22, 0.075, 12, false)),
         fountainSprayMat,
       );
       rpGroup.add(sprayTube);
@@ -866,7 +866,7 @@ export function buildSablettesBeach(
     }
   }
   const postGeo = trackGeo(new THREE.BoxGeometry(0.12, 1.05, 0.16));
-  const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.0, 8));
+  const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.0, 16));
   railTubeGeo.rotateX(Math.PI / 2);
   addInstanced(postGeo, blueRailPostMat, postMats, true);
   addInstanced(railTubeGeo, silverSteelMat, railMats, false);
@@ -897,8 +897,8 @@ export function buildSablettesBeach(
   }
 
   // Iconic Y-Shaped / Double-Arm Modern Sablettes LED Streetlights (image_59a1f1eb & image_4e0a7dde!)
-  const yPoleGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.12, 6.4, 8));
-  const yBranchGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.07, 2.3, 8));
+  const yPoleGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.12, 6.4, 18));
+  const yBranchGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.07, 2.3, 16));
   const yHeadGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.1, 0.28));
   const yLensGeo = trackGeo(new THREE.BoxGeometry(0.7, 0.05, 0.2));
 
@@ -955,7 +955,7 @@ export function buildSablettesBeach(
   }
 
   // Tall Coastal Palm Trees along Sablettes Promenade + Circular Grass Beds
-  const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.8, 8));
+  const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.8, 18));
   palmTrunkGeo.translate(0, 4.4, 0);
   const fPos: number[] = [];
   const fNorm: number[] = [];
@@ -1029,9 +1029,9 @@ export function buildSablettesBeach(
   // =========================================================================
   // 6. WIDE GOLDEN SAND BEACH (PLAGE SABLETTES): PARASOLS, DUNES, FENCE & LIFEGUARD TOWER
   // =========================================================================
-  const parasolPoleGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 2.35, 6));
+  const parasolPoleGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 2.35, 12));
   parasolPoleGeo.translate(0, 1.18, 0);
-  const parasolCapGeo = trackGeo(new THREE.ConeGeometry(1.65, 0.58, 10));
+  const parasolCapGeo = trackGeo(new THREE.ConeGeometry(1.65, 0.58, 22));
   parasolCapGeo.translate(0, 2.32, 0);
   const loungerGeo = trackGeo(new THREE.BoxGeometry(0.78, 0.18, 1.9));
   loungerGeo.translate(0, 0.14, 0);
@@ -1120,7 +1120,7 @@ export function buildSablettesBeach(
 
   const fPostGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.1, 0.14));
   const fRailGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.12, 1.0));
-  const bushGeo = trackGeo(new THREE.DodecahedronGeometry(0.95, 1));
+  const bushGeo = trackGeo(new THREE.DodecahedronGeometry(0.95, 2));
   const bushMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b7c3c, roughness: 0.92 }));
   addInstanced(fPostGeo, fenceWoodMat, fencePostMats, false);
   addInstanced(fRailGeo, fenceWoodMat, fenceRailMats, false);
@@ -1236,7 +1236,7 @@ export function buildSablettesBeach(
     });
   }
 
-  const cafeTableGeo = trackGeo(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 12));
+  const cafeTableGeo = trackGeo(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 24));
   addInstanced(parasolPoleGeo, silverSteelMat, cafePoleMats, false);
   addInstanced(parasolCapGeo, blueParasolMat, cafeCapMats, true);
   addInstanced(cafeTableGeo, yellowTableMat, cafeTableMats, false);

@@ -623,7 +623,7 @@ export function buildSalamandreCorniche(
     signGroup.add(base);
 
     // Twin galvanized steel legs
-    const legGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 3.8, 10));
+    const legGeo = trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 3.8, 20));
     for (const lx of [-1.85, 1.85]) {
       const leg = new THREE.Mesh(legGeo, silverSteelMat);
       leg.position.set(lx, 2.2, 0);
@@ -670,7 +670,7 @@ export function buildSalamandreCorniche(
     archGroup.rotation.y = Math.atan2(-startFrame.tx, -startFrame.tz);
 
     const span = startFrame.halfWidth * 2 + 2.8;
-    const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 7.6, 12));
+    const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 7.6, 24));
     for (const side of [-1, 1]) {
       const pillar = new THREE.Mesh(pillarGeo, silverSteelMat);
       pillar.position.set(side * (span * 0.5), 3.8, 0);
@@ -944,7 +944,7 @@ export function buildSalamandreCorniche(
     const ledgeGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.44, 1.68));
     addInstanced(ledgeGeo, mintLedgeMat, ledgeMats, true);
 
-    const ledDotGeo = trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 8));
+    const ledDotGeo = trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 16));
     addInstanced(ledDotGeo, groundLedMat, ledDotMats, false);
 
     // =========================================================================
@@ -998,7 +998,7 @@ export function buildSalamandreCorniche(
     }
 
     const postGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, 0.2));
-    const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.0, 8));
+    const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 1.0, 16));
     railTubeGeo.rotateX(Math.PI / 2);
     addInstanced(postGeo, silverSteelMat, postMatrices, true);
     addInstanced(railTubeGeo, silverSteelMat, railMatrices, false);
@@ -1008,7 +1008,7 @@ export function buildSalamandreCorniche(
     // =========================================================================
     // Build V-shaped double-arm lamp geometry (matches image_309be1c2 & image_0b3d446f!)
     const vBaseGeo = trackGeo(new THREE.BoxGeometry(0.75, 0.26, 0.75));
-    const singlePoleGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.13, 7.6, 8));
+    const singlePoleGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.13, 7.6, 18));
     const armHeadGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.12, 0.34));
     const ledLensGeo = trackGeo(new THREE.BoxGeometry(0.72, 0.06, 0.24));
 
@@ -1118,9 +1118,9 @@ export function buildSalamandreCorniche(
     // =========================================================================
     // 6. TALL UPRIGHT MOSTAGANEM DATE PALM TREES IN SQUARE PROMENADE TREE PITS
     // =========================================================================
-    const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.6, 8));
+    const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.6, 18));
     palmTrunkGeo.translate(0, 4.3, 0);
-    const palmCollarGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.26, 0.65, 8));
+    const palmCollarGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.26, 0.65, 18));
     palmCollarGeo.translate(0, 8.65, 0);
     const treePitGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.08, 1.55));
 
@@ -1207,7 +1207,7 @@ export function buildSalamandreCorniche(
     // =========================================================================
     // 7. COASTAL RIPRAP BREAKWATER ARMOR BOULDERS (Reddish-brown + dark surf rocks)
     // =========================================================================
-    const riprapGeo = trackGeo(new THREE.DodecahedronGeometry(1.15, 1));
+    const riprapGeo = trackGeo(new THREE.DodecahedronGeometry(1.15, 2));
     const riprapMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -1271,7 +1271,7 @@ export function buildSalamandreCorniche(
     pierDeck.castShadow = true;
     pierGroup.add(pierDeck);
 
-    const pilingGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.3, 6.2, 8));
+    const pilingGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.3, 6.2, 16));
     for (const pzOff of [4, 10, 16, 21]) {
       for (const pxOff of [-2.3, 2.3]) {
         const piling = new THREE.Mesh(pilingGeo, seawallMat);
@@ -1298,7 +1298,7 @@ export function buildSalamandreCorniche(
     fGroup.position.set(fx, fStart.y, fz);
 
     const fOuterRing = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(6.8, 7.1, 0.55, 28)),
+      trackGeo(new THREE.CylinderGeometry(6.8, 7.1, 0.55, 56)),
       whiteConcreteMat,
     );
     fOuterRing.position.y = 0.27;
@@ -1316,11 +1316,11 @@ export function buildSalamandreCorniche(
     );
     nightEmissives.push(fWaterMat);
 
-    const fBasin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(5.9, 5.9, 0.16, 26)), fWaterMat);
+    const fBasin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(5.9, 5.9, 0.16, 48)), fWaterMat);
     fBasin.position.y = 0.54;
     fGroup.add(fBasin);
 
-    const fCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.4, 2.0, 1.35, 18)), whiteConcreteMat);
+    const fCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.4, 2.0, 1.35, 36)), whiteConcreteMat);
     fCore.position.y = 0.9;
     fGroup.add(fCore);
 
@@ -1334,7 +1334,7 @@ export function buildSalamandreCorniche(
       }),
     );
     nightEmissives.push(fJetMat);
-    const fJet = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.2, 3.2, 14)), fJetMat);
+    const fJet = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.2, 3.2, 28)), fJetMat);
     fJet.position.y = 2.9;
     fJet.rotation.x = Math.PI;
     fGroup.add(fJet);
@@ -1405,7 +1405,7 @@ export function buildSalamandreCorniche(
       { dist: 214, len: 24, depth: 15, height: 17.2, isMuralHero: false, cafeMat: cafeSavannahMat },
     ];
 
-    const tankGeo = trackGeo(new THREE.CylinderGeometry(0.65, 0.65, 1.35, 10));
+    const tankGeo = trackGeo(new THREE.CylinderGeometry(0.65, 0.65, 1.35, 20));
 
     for (let bIdx = 0; bIdx < blockSpecs.length; bIdx++) {
       const b = blockSpecs[bIdx];

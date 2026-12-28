@@ -16,6 +16,8 @@ export type PoiType = 'gas_station' | 'cafe' | 'viewpoint' | 'village' | 'tunnel
 
 export type TurnSignalMode = 'off' | 'left' | 'right' | 'hazard';
 
+export type HeadlightMode = 'off' | 'low' | 'high';
+
 export interface GraphicsPreset {
   id: GraphicsPresetId;
   label: string;
@@ -137,5 +139,6 @@ export interface TelemetryData {
   cameraMode: CameraMode;
   turnSignal: TurnSignalMode;
   turnSignalLit: boolean;
+  headlightMode: HeadlightMode;
   fps: number;
 }

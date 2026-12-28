@@ -125,8 +125,8 @@ export class WorldObjects {
     const deckGeo = this.trackGeo(new THREE.BoxGeometry(12.2, 1.35, 1));
     const parapetGeo = this.trackGeo(new THREE.BoxGeometry(0.65, 1.1, 1));
     const pierGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 22, 3.8));
-    const lampPoleGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 4.4, 8));
-    const lampHeadGeo = this.trackGeo(new THREE.SphereGeometry(0.28, 10, 10));
+    const lampPoleGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 4.4, 18));
+    const lampHeadGeo = this.trackGeo(new THREE.SphereGeometry(0.28, 20, 16));
     const poleMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x2a2f36, metalness: 0.7, roughness: 0.35 }),
     );
@@ -221,7 +221,7 @@ export class WorldObjects {
 
     const tunnelSegs = roadNetwork.segments.filter((s) => s.isTunnel);
     const archGeo = this.trackGeo(
-      new THREE.CylinderGeometry(6.8, 6.8, 1, 16, 1, true, 0, Math.PI),
+      new THREE.CylinderGeometry(6.8, 6.8, 1, 36, 1, true, 0, Math.PI),
     );
     archGeo.rotateZ(Math.PI / 2);
     archGeo.rotateY(Math.PI / 2);
@@ -580,21 +580,21 @@ export class WorldObjects {
     // 3 Patio umbrellas & bistro tables
     for (const tx of [-4.2, 0, 4.2]) {
       const table = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 14)),
+        this.trackGeo(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 28)),
         creamMat,
       );
       table.position.set(tx, 1.05, 1.4);
       g.add(table);
 
       const pole = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 2.7, 8)),
+        this.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 2.7, 16)),
         woodMat,
       );
       pole.position.set(tx, 1.55, 1.4);
       g.add(pole);
 
       const canopy = new THREE.Mesh(
-        this.trackGeo(new THREE.ConeGeometry(1.75, 0.65, 8)),
+        this.trackGeo(new THREE.ConeGeometry(1.75, 0.65, 22)),
         umbrellaMat,
       );
       canopy.position.set(tx, 2.95, 1.4);
@@ -619,7 +619,7 @@ export class WorldObjects {
       new THREE.MeshStandardMaterial({ color: 0xc2c8d1, metalness: 0.72, roughness: 0.36 }),
     );
 
-    const signPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 2.6, 8));
+    const signPostGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 2.6, 16));
     const signBoardGeo = this.trackGeo(new THREE.BoxGeometry(0.85, 0.85, 0.06));
     const signBoardMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xe6a825, roughness: 0.4, metalness: 0.1 }),
@@ -719,15 +719,15 @@ export class WorldObjects {
 
     // Multi-part Mediterranean Tree Geometries:
     // A. Slender Tuscan Cypress (trunk + tapered foliage column)
-    const cypressTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 3.2, 6));
+    const cypressTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 3.2, 14));
     cypressTrunkGeo.translate(0, 1.6, 0);
-    const cypressCrownGeo = this.trackGeo(new THREE.ConeGeometry(1.35, 11.5, 8));
+    const cypressCrownGeo = this.trackGeo(new THREE.ConeGeometry(1.35, 11.5, 20));
     cypressCrownGeo.translate(0, 7.6, 0);
 
     // B. Mediterranean Umbrella Pine / Olive Tree (trunk + sculpted broad canopy dome)
-    const pineTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.42, 6.2, 7));
+    const pineTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.42, 6.2, 16));
     pineTrunkGeo.translate(0, 3.1, 0);
-    const pineCrownGeo = this.trackGeo(new THREE.DodecahedronGeometry(3.4, 1));
+    const pineCrownGeo = this.trackGeo(new THREE.DodecahedronGeometry(3.4, 3));
     pineCrownGeo.scale(1.25, 0.56, 1.25);
     pineCrownGeo.translate(0, 7.1, 0);
 
@@ -826,7 +826,7 @@ export class WorldObjects {
       new THREE.Vector3(0.72, 7.0, 0.25),
       new THREE.Vector3(1.18, 10.4, 0.32),
     ]);
-    const trunkGeo = this.trackGeo(new THREE.TubeGeometry(trunkCurve, 10, 0.28, 7, false));
+    const trunkGeo = this.trackGeo(new THREE.TubeGeometry(trunkCurve, 24, 0.28, 16, false));
     // Taper trunk smoothly toward crown
     const tPos = trunkGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < tPos.count; i++) {
@@ -992,10 +992,10 @@ export class WorldObjects {
 
   public setNightFactor(nightFactor: number): void {
     for (const mat of this.nightEmissiveMaterials) {
-      mat.emissiveIntensity = 0.15 + nightFactor * 2.4;
+      mat.emissiveIntensity = 0.15 + nightFactor * 3.1;
     }
     for (const light of this.nightPointLights) {
-      light.intensity = nightFactor * 16;
+      light.intensity = nightFactor * 24;
     }
   }
 

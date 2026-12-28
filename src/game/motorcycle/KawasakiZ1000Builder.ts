@@ -1,58 +1,11 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { BikeCustomization, MotorcycleSpec } from '../../config/types';
+import type { BikeCustomization, HeadlightMode, MotorcycleSpec } from '../../config/types';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { BuiltMotorcycleRig } from './MotorcycleBuilder';
-
-let cachedZ1000TemplatePromise: Promise<THREE.Group> | null = null;
-
-function loadZ1000Template(url: string): Promise<THREE.Group> {
-  if (!cachedZ1000TemplatePromise) {
-    cachedZ1000TemplatePromise = new Promise<THREE.Group>((resolve, reject) => {
-      const loader = new GLTFLoader();
-      loader.load(
-        url,
-        (gltf) => resolve(gltf.scene),
-        undefined,
-        (err) => {
-          cachedZ1000TemplatePromise = null;
-          reject(err);
-        },
-      );
-    });
-  }
-  return cachedZ1000TemplatePromise;
-}
-
-/** Deep-clones a GLTF scene hierarchy with independent materials so live lights/mirrors/rims never bleed across instances. */
-function cloneGlbRig(src: THREE.Group): THREE.Group {
-  const cloned = src.clone(true);
-  const matCache = new Map<THREE.Material, THREE.Material>();
-  cloned.traverse((node) => {
-    if (node instanceof THREE.Mesh) {
-      if (Array.isArray(node.material)) {
-        node.material = node.material.map((m) => {
-          const existing = matCache.get(m);
-          if (existing) return existing;
-          const copy = m.clone();
-          matCache.set(m, copy);
-          return copy;
-        });
-      } else if (node.material) {
-        const existing = matCache.get(node.material);
-        if (existing) {
-          node.material = existing;
-        } else {
-          const copy = node.material.clone();
-          matCache.set(node.material, copy);
-          node.material = copy;
-        }
-      }
-    }
-  });
-  return cloned;
-}
+import { applyFinishToClearCoat, cloneGlbScene, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
+import { buildMotorcycleLampRig } from './lampOptics';
+import { bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
 
 /**
  * Builds the 2014 Kawasaki Z1000 (Sugomi Generation 4) supernaked rig using /models/z1000.glb.
@@ -106,28 +59,30 @@ export function buildKawasakiZ1000(
   const chassisGroup = new THREE.Group();
   root.add(chassisGroup);
 
-  // Measured axle centers and dimensions for 2014 Kawasaki Z1000
-  const FRONT_AXLE_Y = 0.4174;
-  const FRONT_AXLE_Z = 0.7171;
-  const REAR_AXLE_Y = 0.4048;
-  const REAR_AXLE_Z = -0.7179;
+  // Exact measured steering head & wheel axle centers/radii of z1000.glb (grounded flush at y = 0.000m)
+  const STEER_Z = 0.455;
+  let frontAxleY = 0.3115;
+  let frontAxleZ = 0.7646;
+  let rearAxleY = 0.3332;
+  let rearAxleZ = -0.7332;
+  let frontTireRadius = 0.3117;
+  let rearTireRadius = 0.3332;
 
-  // Steering assembly & suspension groups
+  // Unified steering pivot turning BOTH handlebars ("guidon") + forks + headlight cowl + fender + front wheel together
   const steeringGroup = new THREE.Group();
-  steeringGroup.position.set(0, 0.98, 0.46);
+  steeringGroup.position.set(0, 0, STEER_Z);
   chassisGroup.add(steeringGroup);
 
   const frontWheelGroup = new THREE.Group();
-  frontWheelGroup.position.set(0, FRONT_AXLE_Y, FRONT_AXLE_Z);
-  frontWheelGroup.rotation.order = 'YXZ';
-  chassisGroup.add(frontWheelGroup);
+  frontWheelGroup.position.set(0, frontAxleY, frontAxleZ - STEER_Z);
+  steeringGroup.add(frontWheelGroup);
 
   const swingarmGroup = new THREE.Group();
-  swingarmGroup.position.set(0, REAR_AXLE_Y, -0.18);
+  swingarmGroup.position.set(0, rearAxleY, -0.18);
   chassisGroup.add(swingarmGroup);
 
   const rearWheelGroup = new THREE.Group();
-  rearWheelGroup.position.set(0, REAR_AXLE_Y, REAR_AXLE_Z);
+  rearWheelGroup.position.set(0, rearAxleY, rearAxleZ);
   chassisGroup.add(rearWheelGroup);
 
   // --- Immediate Preview / Loading Placeholder (Instant Frame-0 Visibility) ---
@@ -193,21 +148,26 @@ export function buildKawasakiZ1000(
   cowlMesh.rotation.x = -0.22;
   placeholderGroup.add(cowlMesh);
 
-  // Front spinning wheel rings
-  const fTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.315, 0.052, 16, 32)), previewTireMat);
+  // Preliminary preview wheel rings live INSIDE placeholderGroup so they vanish cleanly when GLB mounts
+  const pFrontWheel = new THREE.Group();
+  pFrontWheel.position.set(0, frontAxleY, frontAxleZ);
+  const fTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.272, 0.052, 16, 32)), previewTireMat);
   fTire.rotation.y = Math.PI / 2;
-  frontWheelGroup.add(fTire);
+  pFrontWheel.add(fTire);
   const fRim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 18)), previewRimMat);
   fRim.rotation.z = Math.PI / 2;
-  frontWheelGroup.add(fRim);
+  pFrontWheel.add(fRim);
+  placeholderGroup.add(pFrontWheel);
 
-  // Rear spinning wheel rings
-  const rTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.33, 0.075, 16, 32)), previewTireMat);
+  const pRearWheel = new THREE.Group();
+  pRearWheel.position.set(0, rearAxleY, rearAxleZ);
+  const rTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.258, 0.075, 16, 32)), previewTireMat);
   rTire.rotation.y = Math.PI / 2;
-  rearWheelGroup.add(rTire);
+  pRearWheel.add(rTire);
   const rRim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 18)), previewRimMat);
   rRim.rotation.z = Math.PI / 2;
-  rearWheelGroup.add(rRim);
+  pRearWheel.add(rRim);
+  placeholderGroup.add(pRearWheel);
 
   // Live Signal Materials & Spotlights
   let brakeLightMat = trackMat(
@@ -302,24 +262,14 @@ export function buildKawasakiZ1000(
     }),
   );
 
-  // Sugomi Quad-LED Headlight Spot & Target
-  const headlightSpot = new THREE.SpotLight(0xfff5e0, 0, 78, Math.PI / 4.4, 0.48, 1.35);
-  headlightSpot.position.set(0, 0.82, 0.88);
-  headlightSpot.castShadow = false;
-  chassisGroup.add(headlightSpot);
-
-  const headlightTarget = new THREE.Object3D();
-  headlightTarget.position.set(0, 0.25, 22);
-  chassisGroup.add(headlightTarget);
-  headlightSpot.target = headlightTarget;
-
-  const beamGeo = trackGeo(new THREE.ConeGeometry(2.3, 16, 14, 1, true));
-  const beamMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: 0xfff3d4, transparent: true, opacity: 0, depthWrite: false }),
-  );
-  const headlightBeamMesh = new THREE.Mesh(beamGeo, beamMat);
-  headlightBeamMesh.visible = false;
-  chassisGroup.add(headlightBeamMesh);
+  // Sugomi Quad-LED Headlight Rig mounted on steeringGroup so beams turn WITH the real fork-mounted Z1000 headlight!
+  const lampRig = buildMotorcycleLampRig('kawasaki_z1000');
+  lampRig.group.position.z = -STEER_Z;
+  steeringGroup.add(lampRig.group);
+  const headlightSpot = lampRig.mainSpot;
+  const headlightTarget = lampRig.mainTarget;
+  const headlightBeamMesh = lampRig.primaryBeamMesh;
+  const vidrioMats: THREE.MeshStandardMaterial[] = [];
 
   // Brake light point light
   const brakePointLight = new THREE.PointLight(0xff1818, 0.16, 4.5, 2.0);
@@ -344,23 +294,23 @@ export function buildKawasakiZ1000(
   chassisGroup.add(rRightHalo);
 
   const fLeftHalo = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.14, 0.14)), leftBlinkerHaloMat);
-  fLeftHalo.position.set(0.24, 0.88, 0.74);
-  chassisGroup.add(fLeftHalo);
+  fLeftHalo.position.set(0.24, 0.88, 0.74 - STEER_Z);
+  steeringGroup.add(fLeftHalo);
 
   const fRightHalo = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.14, 0.14)), rightBlinkerHaloMat);
-  fRightHalo.position.set(-0.24, 0.88, 0.74);
-  chassisGroup.add(fRightHalo);
+  fRightHalo.position.set(-0.24, 0.88, 0.74 - STEER_Z);
+  steeringGroup.add(fRightHalo);
 
-  // Dynamic Rearview Mirror Surfaces
+  // Dynamic Rearview Mirror Surfaces (turn WITH the handlebars!)
   const leftMirrorMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.1, 0.06)), mirrorGlassMat);
-  leftMirrorMesh.position.set(0.34, 1.064, 0.354);
+  leftMirrorMesh.position.set(0.34, 1.064, 0.354 - STEER_Z);
   leftMirrorMesh.rotation.set(-0.12, Math.PI - 0.28, 0.08);
-  chassisGroup.add(leftMirrorMesh);
+  steeringGroup.add(leftMirrorMesh);
 
   const rightMirrorMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.1, 0.06)), mirrorGlassMat);
-  rightMirrorMesh.position.set(-0.32, 1.064, 0.364);
+  rightMirrorMesh.position.set(-0.32, 1.064, 0.364 - STEER_Z);
   rightMirrorMesh.rotation.set(-0.12, Math.PI + 0.28, -0.08);
-  chassisGroup.add(rightMirrorMesh);
+  steeringGroup.add(rightMirrorMesh);
 
   // --- Authentic 2014 Kawasaki Z1000 Dual-Tier Sugomi Cockpit Display ---
   const maxAniso = isSoftwareGl ? 2 : 8;
@@ -378,13 +328,14 @@ export function buildKawasakiZ1000(
       toneMapped: false,
     }),
   );
-  // Curved Sugomi display housing flush over the upper fork clamp
+  // Curved Sugomi display housing flush over the upper fork clamp (turns WITH handlebars!)
   const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.176, 0.088)), tftScreenMat);
-  tftScreenMesh.position.set(0, 1.035, 0.468);
+  tftScreenMesh.position.set(0, 1.035, 0.468 - STEER_Z);
   tftScreenMesh.rotation.set(0.52, Math.PI, 0);
-  chassisGroup.add(tftScreenMesh);
+  steeringGroup.add(tftScreenMesh);
 
   let useMetricUnit = true;
+  let currentHeadlightMode: HeadlightMode = 'off';
 
   const drawZ1000SugomiCluster = (state: MotorcyclePhysicsState) => {
     const ctx = tftCtx;
@@ -527,47 +478,229 @@ export function buildKawasakiZ1000(
     ctx.fillStyle = rightOn ? '#22c55e' : 'rgba(71, 85, 105, 0.22)';
     ctx.fillText('▶', 472, 232);
 
+    if (currentHeadlightMode !== 'off') {
+      ctx.fillStyle = currentHeadlightMode === 'high' ? '#38bdf8' : '#22c55e';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(currentHeadlightMode === 'high' ? 'HI' : 'LO', 408, 230);
+    }
+
     tftTex.needsUpdate = true;
   };
 
   let isDisposed = false;
 
-  // Load the full sculpted 2014 Kawasaki Z1000 GLB asset
+  // Load the full sculpted 2014 Kawasaki Z1000 GLB asset and split its real wheels onto spinning pivots
   const modelUrl = spec.gltfModelUrl ?? '/models/z1000.glb';
-  loadZ1000Template(modelUrl)
+  loadGlbTemplate(modelUrl)
     .then((template) => {
       if (isDisposed) return;
 
-      const model = cloneGlbRig(template);
+      const model = cloneGlbScene(template);
 
-      // Model scale factor & yOffset to bring it to exact 1:1 real-world meters
+      // Exact 1:1 scale transform (base space before grounding pitch)
       const scale = 0.00242282;
       const yOffset = 285.77;
-
       model.rotation.y = Math.PI;
       model.position.set(0, yOffset * scale, 0);
       model.scale.setScalar(scale);
+      model.updateMatrixWorld(true);
+
+      // Subtle forward pitch so front tire (raw minY=0.0233) and rear tire (raw minY=-0.0015)
+      // BOTH sit dead-flush on asphalt at y = 0.000m (±0.2mm)
+      const rawFrontY = 0.3348;
+      const rawFrontZ = 0.7592;
+      const rawRearY = 0.3317;
+      const rawRearZ = -0.7388;
+      const pitchFix = Math.atan2(0.0248, rawFrontZ - rawRearZ);
+      const rootWrap = new THREE.Group();
+      rootWrap.add(model);
+      rootWrap.rotation.x = pitchFix;
+      rootWrap.position.y = 0.0015 + Math.sin(pitchFix) * rawRearZ;
+      rootWrap.updateMatrixWorld(true);
+
+      // Exact transformed axle centers matching true connected-component tire, rim & rotor circles
+      const fCenter = new THREE.Vector3(0, rawFrontY, rawFrontZ).applyMatrix4(rootWrap.matrixWorld);
+      const rCenter = new THREE.Vector3(0, rawRearY, rawRearZ).applyMatrix4(rootWrap.matrixWorld);
+      frontAxleY = fCenter.y;
+      frontAxleZ = fCenter.z;
+      rearAxleY = rCenter.y;
+      rearAxleZ = rCenter.z;
+      frontTireRadius = 0.3117;
+      rearTireRadius = 0.3332;
+
+      frontWheelGroup.position.set(0, frontAxleY, frontAxleZ - STEER_Z);
+      rearWheelGroup.position.set(0, rearAxleY, rearAxleZ);
+      swingarmGroup.position.set(0, rearAxleY, -0.18);
+
+      const upgradedMats = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
+      const bodyGroup = new THREE.Group();
+      bodyGroup.name = 'Z1000StaticBody';
+      const steerPartsGroup = new THREE.Group();
+      steerPartsGroup.name = 'Z1000HandlebarAndForks';
+      steeringGroup.add(steerPartsGroup);
 
       model.traverse((node) => {
-        if (node instanceof THREE.Mesh) {
-          node.castShadow = true;
-          node.receiveShadow = true;
-          const m = node.material as THREE.MeshStandardMaterial;
-          if (m) {
-            m.envMapIntensity = 1.25;
-            if (m.name === 'negrobrillante') {
-              paintMaterials.push(m as unknown as THREE.MeshPhysicalMaterial);
+        if (!(node instanceof THREE.Mesh)) return;
+        const origMat = node.material as THREE.MeshStandardMaterial;
+        const matName = origMat?.name ?? '';
+        let activeMat: THREE.Material = origMat;
+
+        if (origMat) {
+          if (matName === 'negrobrillante') {
+            let phys = upgradedMats.get(origMat);
+            if (!phys) {
+              phys = upgradeStandardToPhysical(origMat, {
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.03,
+                envMapIntensity: 1.5,
+              });
+              applyFinishToClearCoat(phys, customization.finish);
+              upgradedMats.set(origMat, phys);
+              paintMaterials.push(phys);
+              origMat.dispose();
             }
-            if (m.name === 'aluminio') {
-              rimMaterials.push(m);
+            activeMat = phys;
+          } else if (matName === 'aluminio' || matName === 'cobre' || matName === 'cobre_0') {
+            let phys = upgradedMats.get(origMat);
+            if (!phys) {
+              phys = upgradeStandardToPhysical(origMat, {
+                clearcoat: 0.72,
+                clearcoatRoughness: 0.08,
+                envMapIntensity: 1.45,
+              });
+              upgradedMats.set(origMat, phys);
+              if (matName === 'aluminio') rimMaterials.push(phys);
+              origMat.dispose();
+            }
+            activeMat = phys;
+          } else {
+            origMat.envMapIntensity = 1.25;
+            if (matName === 'vidrio') {
+              origMat.emissive = new THREE.Color(0xd6ecff);
+              origMat.emissiveIntensity = 0;
+              origMat.transparent = true;
+              origMat.opacity = 0.65;
+              vidrioMats.push(origMat);
             }
           }
         }
+
+        const srcGeo = node.geometry as THREE.BufferGeometry;
+        const data = bakeMeshAttributes(srcGeo, node.matrixWorld);
+        if (!data) return;
+
+        const { indexAttr, triCount } = data;
+        const bodyTris: number[] = [];
+        const frontTris: number[] = [];
+        const rearTris: number[] = [];
+        const steerTris: number[] = [];
+
+        if (node.name === 'defaultMaterial_10') {
+          // Real Sugomi twin headlight glass (`vidrio`) turns WITH the fork-mounted cowl
+          for (let i = 0; i + 2 < triCount; i += 3) {
+            steerTris.push(
+              indexAttr ? indexAttr.getX(i) : i,
+              indexAttr ? indexAttr.getX(i + 1) : i + 1,
+              indexAttr ? indexAttr.getX(i + 2) : i + 2,
+            );
+          }
+        } else {
+          // Weld UV seams (0.5mm spatial grid) so every wheel AND steering component moves as a whole unbroken unit.
+          const { find, comps } = findConnectedComponents(data, 2000);
+
+          for (const cb of comps.values()) {
+            const cx = (cb.minX + cb.maxX) * 0.5;
+            const cy = (cb.minY + cb.maxY) * 0.5;
+            const cz = (cb.minZ + cb.maxZ) * 0.5;
+            const ax = Math.abs(cx);
+            const dF = Math.hypot(cy - frontAxleY, cz - frontAxleZ);
+            const dR = Math.hypot(cy - rearAxleY, cz - rearAxleZ);
+            const maxSz = Math.max(cb.maxY - cb.minY, cb.maxZ - cb.minZ);
+
+            // 1. Wheel parts (front -> target 1, rear -> target 2)
+            if (node.name === 'defaultMaterial_6') {
+              if (dF < 0.02 && maxSz > 0.55) cb.target = 1;
+              else if (dR < 0.02 && maxSz > 0.55) cb.target = 2;
+            } else if (node.name === 'defaultMaterial_5') {
+              if (dF < 0.02 && maxSz > 0.15 && ax < 0.085) cb.target = 1;
+              else if (dF > 0.095 && dF < 0.125 && ax > 0.060 && ax < 0.078 && maxSz < 0.03) cb.target = 1;
+              else if (dR < 0.02 && maxSz > 0.35 && ax < 0.085) cb.target = 2;
+            } else if (node.name === 'defaultMaterial_8') {
+              if (dF < 0.02 && maxSz > 0.42) cb.target = 1;
+              else if (dR < 0.02 && maxSz > 0.42) cb.target = 2;
+            } else if (node.name === 'defaultMaterial_7') {
+              if (dF < 0.02 && maxSz > 0.28 && ax < 0.085) cb.target = 1;
+              else if (dF > 0.03 && dF < 0.08 && ax > 0.065 && ax < 0.082 && maxSz < 0.03) cb.target = 1;
+            } else if (node.name === 'defaultMaterial_2') {
+              if (dR < 0.02 && maxSz > 0.12 && ax < 0.085) cb.target = 2;
+              else if (dR > 0.075 && dR < 0.105 && cx < -0.060 && cx > -0.078 && maxSz < 0.03) cb.target = 2;
+              else if (dR > 0.050 && dR < 0.078 && cx > 0.065 && cx < 0.085 && maxSz < 0.03) cb.target = 2;
+            }
+
+            // 2. Steering assembly ("guidon", mirrors, levers, triple clamps, forks, calipers, front fender & Sugomi cowl)
+            if (cb.target === 0 && node.name !== 'defaultMaterial_3' && node.name !== 'defaultMaterial_4' && node.name !== 'defaultMaterial_9') {
+              const isFrontEnd = cb.minZ > 0.28 && cb.maxZ > 0.34;
+              const isHandlebarOrMirror = cb.minZ > 0.26 && cb.minY > 0.85 && ax > 0.12;
+              const isFrontAxleCap = dF < 0.04 && ax > 0.10 && cb.minZ > 0.70;
+              if (isFrontEnd || isHandlebarOrMirror || isFrontAxleCap) {
+                cb.target = 3;
+              }
+            }
+          }
+
+          for (let i = 0; i + 2 < triCount; i += 3) {
+            const ia = indexAttr ? indexAttr.getX(i) : i;
+            const ib = indexAttr ? indexAttr.getX(i + 1) : i + 1;
+            const ic = indexAttr ? indexAttr.getX(i + 2) : i + 2;
+            const cls = comps.get(find(ia))!.target;
+            if (cls === 1) frontTris.push(ia, ib, ic);
+            else if (cls === 2) rearTris.push(ia, ib, ic);
+            else if (cls === 3) steerTris.push(ia, ib, ic);
+            else bodyTris.push(ia, ib, ic);
+          }
+        }
+
+        if (bodyTris.length > 0) {
+          const bm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, bodyTris, 0, 0, 0)),
+            activeMat,
+          );
+          bm.castShadow = matName !== 'vidrio';
+          bm.receiveShadow = matName !== 'vidrio';
+          bodyGroup.add(bm);
+        }
+        if (steerTris.length > 0) {
+          const sm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, steerTris, 0, 0, STEER_Z)),
+            activeMat,
+          );
+          sm.castShadow = matName !== 'vidrio';
+          sm.receiveShadow = matName !== 'vidrio';
+          steerPartsGroup.add(sm);
+        }
+        if (frontTris.length > 0) {
+          const fm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, frontTris, 0, frontAxleY, frontAxleZ)),
+            activeMat,
+          );
+          fm.castShadow = true;
+          fm.receiveShadow = true;
+          frontWheelGroup.add(fm);
+        }
+        if (rearTris.length > 0) {
+          const rm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, rearTris, 0, rearAxleY, rearAxleZ)),
+            activeMat,
+          );
+          rm.castShadow = true;
+          rm.receiveShadow = true;
+          rearWheelGroup.add(rm);
+        }
       });
 
-      // Remove the preliminary low-poly preview silhouette and mount the high-poly GLB
+      // Remove preliminary placeholder silhouette & preview rings, mount real grounded Z1000 body + wheels
       chassisGroup.remove(placeholderGroup);
-      chassisGroup.add(model);
+      chassisGroup.add(bodyGroup);
     })
     .catch((err) => {
       console.warn('Could not load Kawasaki Z1000 GLB:', err);
@@ -596,7 +729,15 @@ export function buildKawasakiZ1000(
     setSpeedUnit(useMetric: boolean) {
       useMetricUnit = useMetric;
     },
-    updateFromPhysics(state: MotorcyclePhysicsState, isNightOrTunnel: boolean) {
+    updateFromPhysics(
+      state: MotorcyclePhysicsState,
+      isNightOrTunnel: boolean,
+      headlightMode: HeadlightMode = 'off',
+      nightFactor?: number,
+    ) {
+      currentHeadlightMode = headlightMode;
+      const darkAmt = nightFactor ?? (isNightOrTunnel ? 1 : 0);
+
       // 1. POSITION AND HEADING IN THE 3D WORLD
       root.position.set(state.x, state.y, state.z);
       root.rotation.set(0, state.heading, 0);
@@ -606,36 +747,37 @@ export function buildKawasakiZ1000(
       chassisGroup.position.y = rideHeightOffset;
       chassisGroup.rotation.set(state.pitch, 0, state.leanAngle);
 
-      // 3. Steering & fork articulation
+      // 3. Simultaneous steering of handlebars ("guidon"), mirrors, forks, headlight mask & front wheel!
       steeringGroup.rotation.y = state.steerAngle;
-      frontWheelGroup.rotation.y = state.steerAngle;
 
-      // 4. Wheel rotation from physical rolling distance
-      const frontSpin = state.wheelSpinRad * (0.32 / 0.315);
-      const rearSpin = state.wheelSpinRad * (0.32 / 0.33);
+      // 4. Wheel rotation from physical rolling distance (exact 1:1 tire radius)
+      const frontSpin = state.wheelSpinRad * (0.32 / frontTireRadius);
+      const rearSpin = state.wheelSpinRad * (0.32 / rearTireRadius);
       frontWheelGroup.rotation.x = frontSpin;
       rearWheelGroup.rotation.x = rearSpin;
 
-      // 5. Front fork & rear swingarm suspension pitch
-      frontWheelGroup.position.y = FRONT_AXLE_Y + state.suspensionFront * 0.05;
-      rearWheelGroup.position.y = REAR_AXLE_Y + state.suspensionRear * 0.05;
+      // 5. Front fork & rear swingarm suspension pitch (anchored to exact measured axles)
+      frontWheelGroup.position.y = frontAxleY + state.suspensionFront * 0.05;
+      rearWheelGroup.position.y = rearAxleY + state.suspensionRear * 0.05;
       swingarmGroup.rotation.x = state.suspensionRear * 0.12;
 
-      // 6. Working Sugomi LED Headlights
-      const headlightIntensity = isNightOrTunnel ? 4.8 : 0.8;
-      headlightSpot.intensity = headlightIntensity;
-      headlightMat.emissiveIntensity = isNightOrTunnel ? 1.6 : 0.6;
-      headlightBeamMesh.visible = isNightOrTunnel;
-      if (isNightOrTunnel) {
-        (headlightBeamMesh.material as THREE.MeshBasicMaterial).opacity = 0.09;
+      // 6. Working Sugomi Quad-LED Headlights emitted directly from real z1000.glb vidrio lenses
+      lampRig.update(headlightMode, darkAmt, state.isInTunnel);
+      headlightMat.emissiveIntensity =
+        headlightMode === 'high' ? 4.8 : headlightMode === 'low' ? 3.2 : 0.35;
+      const vidrioGlow = headlightMode === 'high' ? 4.8 : headlightMode === 'low' ? 2.9 : 0.0;
+      const vidrioOpacity = headlightMode === 'off' ? 0.42 : 0.96;
+      for (let i = 0; i < vidrioMats.length; i += 1) {
+        vidrioMats[i].emissiveIntensity = vidrioGlow;
+        vidrioMats[i].opacity = vidrioOpacity;
       }
 
       // 7. Working Rear Stop Lamp
       const isBraking = state.brakeApplied > 0.08;
-      const stopEmissive = isBraking ? 4.2 : 0.72;
-      brakeLightMat.emissiveIntensity = stopEmissive;
-      brakePointLight.intensity = isBraking ? 1.6 : 0.12;
-      brakeHaloMat.opacity = isBraking ? 0.38 : 0.06;
+      const tailOn = headlightMode !== 'off' || darkAmt > 0.3;
+      brakeLightMat.emissiveIntensity = isBraking ? 4.4 : tailOn ? 1.65 : 0.72;
+      brakePointLight.intensity = isBraking ? 3.8 * state.brakeApplied : tailOn ? 0.85 : 0.12;
+      brakeHaloMat.opacity = isBraking ? 0.82 : tailOn ? 0.24 : 0.06;
 
       // 8. Turn Signal Indicators & Optical Halos
       const leftBlinkOn = state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
@@ -651,15 +793,16 @@ export function buildKawasakiZ1000(
     applyCustomization(custom: BikeCustomization) {
       for (const pMat of paintMaterials) {
         pMat.color.set(custom.primaryColor);
-        pMat.metalness = custom.finish === 'metallic' ? 0.68 : custom.finish === 'gloss' ? 0.22 : 0.15;
-        pMat.roughness = custom.finish === 'matte' ? 0.62 : 0.18;
+        applyFinishToClearCoat(pMat, custom.finish);
       }
       for (const rMat of rimMaterials) {
         rMat.color.set(custom.rimColor);
+        rMat.needsUpdate = true;
       }
     },
     dispose() {
       isDisposed = true;
+      lampRig.dispose();
       signalGlowTex.dispose();
       tftTex.dispose();
       geometries.forEach((g) => g.dispose());

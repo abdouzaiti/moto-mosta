@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu } from 'lucide-react';
+import { Map as MapIcon, Menu } from 'lucide-react';
 import type { GameMode, TelemetryData } from '../../config/types';
 
 interface TopOverlayHUDProps {
@@ -7,6 +7,7 @@ interface TopOverlayHUDProps {
   gameMode: GameMode;
   notification: string | null;
   onOpenPause: () => void;
+  onOpenMap?: () => void;
   onInteract: () => void;
 }
 
@@ -15,13 +16,25 @@ export const TopOverlayHUD: React.FC<TopOverlayHUDProps> = ({
   gameMode,
   notification,
   onOpenPause,
+  onOpenMap,
   onInteract,
 }) => {
   return (
     <>
-      {/* Ultra-Clean Top Screen: ONLY the 3-line menu button in top-right */}
+      {/* Ultra-Clean Top Screen: ONLY compact Map & Menu buttons in top-right */}
       {gameMode === 'riding' && (
-        <div className="pointer-events-none fixed top-0 right-0 z-20 p-3 sm:p-5 pt-[max(0.65rem,env(safe-area-inset-top))] pr-[max(0.65rem,env(safe-area-inset-right))]">
+        <div className="pointer-events-none fixed top-0 right-0 z-20 p-3 sm:p-5 pt-[max(0.65rem,env(safe-area-inset-top))] pr-[max(0.65rem,env(safe-area-inset-right))] flex items-center gap-2">
+          {onOpenMap && (
+            <button
+              type="button"
+              onClick={onOpenMap}
+              aria-label="Open Google Map & Navigation"
+              title="Google Map & Navigation (M)"
+              className="pointer-events-auto h-10 w-10 [@media(max-height:540px)]:h-9 [@media(max-height:540px)]:w-9 rounded-xl bg-[#080c14]/72 hover:bg-[#131c2b] border border-white/15 text-amber-300 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <MapIcon className="w-5 h-5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenPause}

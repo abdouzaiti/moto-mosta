@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BikeCategory } from '../../config/types';
 import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
+import { BIKER_GLB_URL, cloneGlbScene, disposeGlbMaterials, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
 
 export interface BuiltRiderRig {
   root: THREE.Group;
@@ -27,7 +27,6 @@ const _fpAxisY = new THREE.Vector3();
 const _fpAxisZ = new THREE.Vector3();
 const _fpBasis = new THREE.Matrix4();
 
-const BIKER_GLB_URL = '/models/biker.glb';
 const RIDER_FACE_PHOTO_URL = '/assets/aistudio/image_e2ada3dc.png';
 
 /**
@@ -630,20 +629,20 @@ function buildWesternCowboyBoot(
   boot.add(shaft);
 
   // Scalloped Western boot top rim accent
-  const topRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.053, 0.005, 6, 18)), vampLeatherMat);
+  const topRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.053, 0.005, 12, 32)), vampLeatherMat);
   topRim.rotation.x = Math.PI * 0.5;
   topRim.position.set(0, 0.18, -0.01);
   boot.add(topRim);
 
   // Curved glossy leather ankle & heel counter
-  const heelCounter = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.047, 14, 12)), vampLeatherMat);
+  const heelCounter = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.047, 24, 18)), vampLeatherMat);
   heelCounter.scale.set(0.95, 0.92, 1.15);
   heelCounter.position.set(0, 0.022, -0.026);
   heelCounter.castShadow = true;
   boot.add(heelCounter);
 
   // Smooth sloping leather instep / vamp
-  const instep = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.046, 0.115, 14)), vampLeatherMat);
+  const instep = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.046, 0.115, 26)), vampLeatherMat);
   instep.scale.set(0.96, 1.0, 0.72);
   instep.rotation.x = 1.18;
   instep.position.set(0, 0.014, 0.048);
@@ -651,7 +650,7 @@ function buildWesternCowboyBoot(
   boot.add(instep);
 
   // Signature pointed Western cowboy toe box
-  const toeCone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.041, 0.115, 14)), vampLeatherMat);
+  const toeCone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.041, 0.115, 26)), vampLeatherMat);
   toeCone.scale.set(1.04, 1.0, 0.54);
   toeCone.rotation.x = Math.PI * 0.5 + 0.08;
   toeCone.position.set(0, -0.006, 0.125);
@@ -659,7 +658,7 @@ function buildWesternCowboyBoot(
   boot.add(toeCone);
 
   // Rounded tip of pointed cowboy toe
-  const toeTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.014, 10, 8)), vampLeatherMat);
+  const toeTip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.014, 18, 14)), vampLeatherMat);
   toeTip.scale.set(1.15, 0.58, 1.25);
   toeTip.position.set(0, -0.01, 0.182);
   boot.add(toeTip);
@@ -682,7 +681,7 @@ function buildWesternCowboyBoot(
   boot.add(archShank);
 
   // Signature angled stacked Cuban/Western cowboy heel
-  const cowboyHeel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.031, 0.042, 12)), soleMat);
+  const cowboyHeel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.031, 0.042, 24)), soleMat);
   cowboyHeel.scale.set(1.06, 1.0, 1.18);
   cowboyHeel.position.set(0, -0.036, -0.046);
   cowboyHeel.rotation.x = -0.14;
@@ -713,7 +712,7 @@ function buildBikerHelmetAndHead(
   const headGroup = new THREE.Group();
 
   // Warm tanned rider neck emerging cleanly from the leather jacket collar
-  const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.058, 0.105, 14)), skinMat);
+  const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.058, 0.105, 26)), skinMat);
   neck.position.set(0, 0.018, -0.005);
   neck.castShadow = true;
   headGroup.add(neck);
@@ -725,7 +724,7 @@ function buildBikerHelmetAndHead(
 
   // Dark recessed interior liner shell (prevents seeing through eyeport gaps)
   const innerLiner = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.118, 22, 16)),
+    trackGeo(new THREE.SphereGeometry(0.118, 36, 26)),
     cheekPadMat,
   );
   innerLiner.scale.set(0.89, 0.96, 1.06);
@@ -840,7 +839,7 @@ function buildBikerHelmetAndHead(
 
   // Plush dark inner cheek pads framing left & right edges of the biker's face
   for (const side of [-1, 1]) {
-    const cheekPad = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.026, 0.064, 6, 10)), cheekPadMat);
+    const cheekPad = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.026, 0.064, 10, 18)), cheekPadMat);
     cheekPad.position.set(side * 0.088, -0.022, 0.082);
     cheekPad.rotation.set(0.28, -side * 0.42, side * 0.16);
     helmetCenter.add(cheekPad);
@@ -867,7 +866,7 @@ function buildBikerHelmetAndHead(
   helmetCenter.add(chinGuard);
 
   // Pointed aerodynamic chin beak & front chin vent panel
-  const chinBeak = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.032, 0.072, 6)), helmetShellMat);
+  const chinBeak = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.032, 0.072, 20)), helmetShellMat);
   chinBeak.scale.set(1.25, 1.0, 0.85);
   chinBeak.position.set(0, -0.068, 0.132);
   chinBeak.rotation.x = 0.24;
@@ -906,7 +905,7 @@ function buildBikerHelmetAndHead(
   }
 
   // Lower black rubber neck-roll base gasket + subtle hanging chin strap tab
-  const lowerGasket = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.114, 0.011, 8, 22)), matteTrimMat);
+  const lowerGasket = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.114, 0.011, 14, 40)), matteTrimMat);
   lowerGasket.scale.set(0.92, 1.12, 1.0);
   lowerGasket.rotation.x = Math.PI * 0.5 + 0.14;
   lowerGasket.position.set(0, -0.104, -0.002);
@@ -919,12 +918,12 @@ function buildBikerHelmetAndHead(
 
   // 5. Circular Side Visor Pivot Mechanisms (left & right temples)
   for (const side of [-1, 1]) {
-    const pivotDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.012, 16)), matteTrimMat);
+    const pivotDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.012, 28)), matteTrimMat);
     pivotDisc.rotation.z = Math.PI * 0.5;
     pivotDisc.position.set(side * 0.122, 0.02, 0.025);
     helmetCenter.add(pivotDisc);
 
-    const pivotBolt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.015, 12)), metalAccentMat);
+    const pivotBolt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.015, 20)), metalAccentMat);
     pivotBolt.rotation.z = Math.PI * 0.5;
     pivotBolt.position.set(side * 0.123, 0.02, 0.025);
     helmetCenter.add(pivotBolt);
@@ -1126,10 +1125,12 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   const knuckleArmorMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0x181a20,
-      roughness: 0.18,
+      roughness: 0.16,
       metalness: 0.24,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.12,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.08,
+      ior: 1.52,
+      envMapIntensity: 1.35,
     }),
   );
 
@@ -1137,9 +1138,12 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     new THREE.MeshPhysicalMaterial({
       color: 0x0b0d11,
       metalness: 0.22,
-      roughness: 0.13,
+      roughness: 0.11,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
+      clearcoatRoughness: 0.025,
+      ior: 1.54,
+      reflectivity: 1.0,
+      envMapIntensity: 1.5,
     }),
   );
 
@@ -1163,9 +1167,12 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     new THREE.MeshPhysicalMaterial({
       color: 0xe6f2ff,
       metalness: 0.12,
-      roughness: 0.04,
+      roughness: 0.03,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
+      clearcoatRoughness: 0.015,
+      ior: 1.52,
+      reflectivity: 1.0,
+      envMapIntensity: 1.55,
       transparent: true,
       opacity: 0.34,
       side: THREE.DoubleSide,
@@ -1216,7 +1223,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   root.add(pelvisGroup);
 
   const hipsMesh = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.165, 18, 14)),
+    trackGeo(new THREE.SphereGeometry(0.165, 30, 22)),
     blueDenimMat,
   );
   hipsMesh.scale.set(1.02, 0.58, 0.86);
@@ -1226,7 +1233,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
   // Sculpted denim seat & belt-loop waistband
   const jeansWaist = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.156, 0.162, 0.068, 18)),
+    trackGeo(new THREE.CylinderGeometry(0.156, 0.162, 0.068, 32)),
     blueDenimMat,
   );
   jeansWaist.scale.set(1.02, 1.0, 0.8);
@@ -1239,7 +1246,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   for (const side of [-1, 1]) {
     // Upper denim thigh
     const thigh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.082, 0.067, 0.36, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.082, 0.067, 0.36, 28)),
       blueDenimMat,
     );
     thigh.position.set(side * 0.165, -0.095, 0.145);
@@ -1250,7 +1257,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Rounded denim knee joint
     const kneeCap = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.068, 14, 12)),
+      trackGeo(new THREE.SphereGeometry(0.068, 24, 18)),
       blueDenimMat,
     );
     kneeCap.position.set(side * 0.215, isCruiser ? -0.175 : -0.205, isCruiser ? 0.305 : 0.28);
@@ -1266,7 +1273,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     // Straight-leg blue denim lower shin ending cleanly mid-calf above boot embroidery
     const shinPitch = isCruiser ? -0.12 : -0.3;
     const denimShin = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.066, 0.061, 0.22, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.066, 0.061, 0.22, 28)),
       blueDenimMat,
     );
     denimShin.position.set(0, -0.105, isCruiser ? -0.012 : -0.036);
@@ -1276,7 +1283,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Subtle folded hem cuff on bottom of jeans leg
     const jeansHem = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.06, 0.007, 6, 16)),
+      trackGeo(new THREE.TorusGeometry(0.06, 0.007, 12, 28)),
       blueDenimMat,
     );
     jeansHem.rotation.x = Math.PI * 0.5 + shinPitch;
@@ -1304,7 +1311,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
   // Ribbed knit elastic bomber waistband cinching at the hips
   const ribbedWaist = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.158, 0.154, 0.068, 22)),
+    trackGeo(new THREE.CylinderGeometry(0.158, 0.154, 0.068, 36)),
     ribbedKnitMat,
   );
   ribbedWaist.scale.set(1.06, 1.0, 0.74);
@@ -1323,7 +1330,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     new THREE.Vector2(0.068, 0.48),
   ];
   const torsoBody = new THREE.Mesh(
-    trackGeo(new THREE.LatheGeometry(torsoProfile, 26)),
+    trackGeo(new THREE.LatheGeometry(torsoProfile, 44)),
     leatherJacketMat,
   );
   torsoBody.scale.set(1.08, 1.0, 0.69);
@@ -1334,7 +1341,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   // Broad leather shoulder yoke pads
   for (const side of [-1, 1]) {
     const shoulderCap = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.088, 16, 12)),
+      trackGeo(new THREE.SphereGeometry(0.088, 26, 20)),
       leatherJacketMat,
     );
     shoulderCap.scale.set(0.92, 0.85, 0.96);
@@ -1362,7 +1369,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
   // Classic fold-over leather bomber collar framing the throat
   const backCollar = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.076, 0.082, 0.062, 18, 1, true, Math.PI * 0.2, Math.PI * 1.6)),
+    trackGeo(new THREE.CylinderGeometry(0.076, 0.082, 0.062, 32, 1, true, Math.PI * 0.2, Math.PI * 1.6)),
     leatherJacketMat,
   );
   backCollar.position.set(0, 0.478, -0.005);
@@ -1406,7 +1413,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Upper leather sleeve
     const upperArm = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.063, 0.056, 0.28, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.063, 0.056, 0.28, 28)),
       leatherJacketMat,
     );
     upperArm.position.set(side * 0.036, -0.078, 0.135);
@@ -1417,7 +1424,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Natural creased elbow bend sphere
     const elbow = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.056, 12, 10)),
+      trackGeo(new THREE.SphereGeometry(0.056, 20, 16)),
       leatherJacketMat,
     );
     elbow.position.set(side * 0.064, -0.132, 0.255);
@@ -1426,7 +1433,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Forearm leather sleeve
     const forearm = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.055, 0.044, 0.22, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.055, 0.044, 0.22, 28)),
       leatherJacketMat,
     );
     forearm.position.set(side * 0.082, -0.142, 0.362);
@@ -1437,7 +1444,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Signature ribbed knit elastic bomber cuff at wrist
     const wristCuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.045, 0.039, 0.062, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.045, 0.039, 0.062, 28)),
       ribbedKnitMat,
     );
     wristCuff.position.set(side * 0.089, -0.146, 0.468);
@@ -1515,7 +1522,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     new THREE.Vector2(0.059, 0.65),
     new THREE.Vector2(0.056, 1.0),
   ];
-  const upperSleeveGeo = trackGeo(new THREE.LatheGeometry(upperSleeveProfile, 20));
+  const upperSleeveGeo = trackGeo(new THREE.LatheGeometry(upperSleeveProfile, 32));
   upperSleeveGeo.rotateX(Math.PI / 2);
 
   const forearmSleeveProfile = [
@@ -1525,7 +1532,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     new THREE.Vector2(0.041, 0.87),
     new THREE.Vector2(0.038, 1.0),
   ];
-  const forearmSleeveGeo = trackGeo(new THREE.LatheGeometry(forearmSleeveProfile, 20));
+  const forearmSleeveGeo = trackGeo(new THREE.LatheGeometry(forearmSleeveProfile, 32));
   forearmSleeveGeo.rotateX(Math.PI / 2);
 
   for (const side of [-1, 1]) {
@@ -1551,7 +1558,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Glove gauntlet cuff & leather velcro wrist strap
     const gloveCuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.037, 0.040, 0.048, 16)),
+      trackGeo(new THREE.CylinderGeometry(0.037, 0.040, 0.048, 28)),
       gloveLeatherMat,
     );
     gloveCuff.rotation.x = Math.PI * 0.5;
@@ -1604,14 +1611,14 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     // 4 anatomical fingers ordered inboard -> outboard
     for (let i = 0; i < 4; i += 1) {
       const fx = -side * (0.027 - i * 0.018);
-      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0115, 10, 8)), knuckleArmorMat);
+      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.0115, 16, 12)), knuckleArmorMat);
       dome.scale.set(0.95, 0.78, 1.05);
       dome.position.set(fx, 0.037, 0.010);
       glove.add(dome);
 
       const fingerCluster = new THREE.Group();
       const prox = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(0.0085, 0.024, 5, 10)),
+        trackGeo(new THREE.CapsuleGeometry(0.0085, 0.024, 8, 16)),
         gloveLeatherMat,
       );
       prox.position.set(fx, -0.002, 0.013);
@@ -1628,7 +1635,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
       fingerCluster.add(knucklePad);
 
       const dist = new THREE.Mesh(
-        trackGeo(new THREE.CapsuleGeometry(0.0076, 0.023, 5, 10)),
+        trackGeo(new THREE.CapsuleGeometry(0.0076, 0.023, 8, 16)),
         gloveLeatherMat,
       );
       dist.position.set(fx, -0.031, 0.009);
@@ -1647,7 +1654,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
     // Anatomical 2-segment opposable thumb curled neatly under inboard edge of grip
     const thumbBase = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.0115, 0.030, 5, 10)),
+      trackGeo(new THREE.CapsuleGeometry(0.0115, 0.030, 8, 16)),
       gloveLeatherMat,
     );
     thumbBase.position.set(-side * 0.044, 0.004, -0.010);
@@ -1656,7 +1663,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     glove.add(thumbBase);
 
     const thumbTip = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.0095, 0.024, 5, 10)),
+      trackGeo(new THREE.CapsuleGeometry(0.0095, 0.024, 8, 16)),
       glovePalmMat,
     );
     thumbTip.position.set(-side * 0.046, -0.013, 0.014);
@@ -1673,7 +1680,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     upperArmPivot.add(upperSleeveMesh);
 
     const elbowCap = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.057, 14, 12)),
+      trackGeo(new THREE.SphereGeometry(0.057, 24, 18)),
       leatherJacketMat,
     );
     elbowCap.scale.set(0.95, 0.95, 1.04);
@@ -1690,7 +1697,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     forearmPivot.add(forearmSleeveMesh);
 
     const knitCuffRing = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.042, 0.039, 0.042, 18)),
+      trackGeo(new THREE.CylinderGeometry(0.042, 0.039, 0.042, 30)),
       ribbedKnitMat,
     );
     knitCuffRing.rotation.x = Math.PI / 2;
@@ -1747,26 +1754,6 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
   let loadedGltfRoot: THREE.Group | null = null;
   let realGlbArmsReady = false;
 
-  const disposeObjectTree = (obj: THREE.Object3D) => {
-    obj.traverse((node) => {
-      if (node instanceof THREE.Mesh) {
-        node.geometry?.dispose();
-        const mats = Array.isArray(node.material) ? node.material : [node.material];
-        for (const mat of mats) {
-          if (!mat) continue;
-          const std = mat as THREE.MeshStandardMaterial;
-          std.map?.dispose();
-          std.normalMap?.dispose();
-          std.roughnessMap?.dispose();
-          std.metalnessMap?.dispose();
-          std.aoMap?.dispose();
-          std.emissiveMap?.dispose();
-          mat.dispose();
-        }
-      }
-    });
-  };
-
   let isFirstPersonView = false;
 
   const syncVisibilityState = () => {
@@ -1781,16 +1768,13 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     }
   };
 
-  const gltfLoader = new GLTFLoader();
-  gltfLoader.load(
-    BIKER_GLB_URL,
-    (gltf) => {
+  loadGlbTemplate(BIKER_GLB_URL)
+    .then((template) => {
       if (isDisposedRef.value) {
-        disposeObjectTree(gltf.scene);
         return;
       }
 
-      const model = gltf.scene;
+      const model = cloneGlbScene(template);
       model.updateMatrixWorld(true);
 
       // Uniformly scale biker.glb to realistic adult seated height (1.28m sole-to-helmet)
@@ -1822,16 +1806,23 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
           node.castShadow = true;
           node.receiveShadow = true;
           const mats = Array.isArray(node.material) ? node.material : [node.material];
-          for (const mat of mats) {
+          const nextMats = mats.map((mat) => {
             if (mat instanceof THREE.MeshStandardMaterial) {
-              mat.envMapIntensity = 1.15;
               if (mat.map) {
                 mat.map.anisotropy = 8;
                 mat.map.needsUpdate = true;
               }
-              mat.needsUpdate = true;
+              const phys = upgradeStandardToPhysical(mat, {
+                clearcoat: 0.24,
+                clearcoatRoughness: 0.34,
+                envMapIntensity: 1.25,
+              });
+              mat.dispose();
+              return phys;
             }
-          }
+            return mat;
+          });
+          node.material = Array.isArray(node.material) ? nextMats : nextMats[0];
         }
       });
 
@@ -1917,7 +1908,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
         return trackGeo(out);
       };
 
-      const capPlugGeo = trackGeo(new THREE.SphereGeometry(0.068, 12, 10));
+      const capPlugGeo = trackGeo(new THREE.SphereGeometry(0.068, 22, 16));
 
       for (const side of [-1, 1]) {
         const armPivot = new THREE.Group();
@@ -1963,7 +1954,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
           const fingerCluster = new THREE.Group();
 
           const knuckleShield = new THREE.Mesh(
-            trackGeo(new THREE.SphereGeometry(0.0105, 10, 8)),
+            trackGeo(new THREE.SphereGeometry(0.0105, 16, 12)),
             knuckleArmorMat,
           );
           knuckleShield.scale.set(0.92, 0.72, 1.0);
@@ -1972,7 +1963,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
           // Proximal phalanx arching smoothly forward over the rubber grip
           const prox = new THREE.Mesh(
-            trackGeo(new THREE.CapsuleGeometry(0.0088, 0.024, 5, 10)),
+            trackGeo(new THREE.CapsuleGeometry(0.0088, 0.024, 8, 16)),
             gloveLeatherMat,
           );
           prox.position.set(fx, 0.012, 0.030);
@@ -1982,7 +1973,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
           // Middle-distal phalanx curving snugly down and under the front of the grip
           const dist = new THREE.Mesh(
-            trackGeo(new THREE.CapsuleGeometry(0.0080, 0.023, 5, 10)),
+            trackGeo(new THREE.CapsuleGeometry(0.0080, 0.023, 8, 16)),
             gloveLeatherMat,
           );
           dist.position.set(fx, -0.015, 0.022);
@@ -1991,7 +1982,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
           // Fingertip leather pad tucked cleanly underneath the handlebar
           const tip = new THREE.Mesh(
-            trackGeo(new THREE.SphereGeometry(0.0082, 8, 8)),
+            trackGeo(new THREE.SphereGeometry(0.0082, 14, 12)),
             glovePalmMat,
           );
           tip.scale.set(0.95, 0.85, 1.1);
@@ -2008,7 +1999,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
         // Complete 2-segment opposable thumb curled around the inboard edge & underside of the grip
         const thumbBase = new THREE.Mesh(
-          trackGeo(new THREE.CapsuleGeometry(0.0112, 0.028, 5, 10)),
+          trackGeo(new THREE.CapsuleGeometry(0.0112, 0.028, 8, 16)),
           gloveLeatherMat,
         );
         thumbBase.position.set(-side * 0.044, 0.002, -0.004);
@@ -2017,7 +2008,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
         gripRollPivot.add(thumbBase);
 
         const thumbTip = new THREE.Mesh(
-          trackGeo(new THREE.CapsuleGeometry(0.0094, 0.024, 5, 10)),
+          trackGeo(new THREE.CapsuleGeometry(0.0094, 0.024, 8, 16)),
           glovePalmMat,
         );
         thumbTip.position.set(-side * 0.045, -0.014, 0.018);
@@ -2102,12 +2093,10 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
 
       // Sync visibility (keeps 3rd-person body hidden if currently in 1st-person)
       syncVisibilityState();
-    },
-    undefined,
-    (err) => {
+    })
+    .catch((err) => {
       console.warn(`Could not load biker GLB (${BIKER_GLB_URL}), keeping procedural biker:`, err);
-    },
-  );
+    });
 
   // Orient a Z-scaled sleeve pivot cleanly from startPos toward endPos with zero twist/GC
   const orientSleeve = (pivot: THREE.Group, startPos: THREE.Vector3, endPos: THREE.Vector3) => {
@@ -2293,7 +2282,7 @@ export function buildRiderRig(category: BikeCategory): BuiltRiderRig {
     dispose: () => {
       isDisposedRef.value = true;
       if (loadedGltfRoot) {
-        disposeObjectTree(loadedGltfRoot);
+        disposeGlbMaterials(loadedGltfRoot);
         loadedGltfRoot = null;
       }
       geometries.forEach((g) => g.dispose());

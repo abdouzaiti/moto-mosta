@@ -360,9 +360,9 @@ export class MotorcycleController {
       this.leanVelocity = 0;
     }
 
-    // Handlebar fork angle: direct steering at low speed, subtle counter-steer feel at high speed
+    // Handlebar fork angle: crisp direct steering at low speed, clearly visible turn-in at higher speeds
     const lowSpeedFork = -this.smoothedSteer * 0.48 * (1 - leanSpeedFactor);
-    const highSpeedFork = -this.smoothedSteer * 0.065 * leanSpeedFactor;
+    const highSpeedFork = -this.smoothedSteer * 0.115 * leanSpeedFactor;
     s.steerAngle = damp(s.steerAngle, lowSpeedFork + highSpeedFork, 12, safeDt);
 
     // 6. Reconstruct world velocity with lateral tire grip damping

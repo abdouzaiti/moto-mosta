@@ -7,7 +7,7 @@ import type { RoadNetwork, RoadSplineData } from './RoadNetwork';
 
 export const SEA_LEVEL = 0.0;
 const WORLD_SIZE = 1800;
-const TERRAIN_SEGMENTS = 360;
+const TERRAIN_SEGMENTS = 460;
 
 export interface OceanEnvironmentParams {
   elapsedTime: number;
@@ -25,7 +25,15 @@ export class TerrainSystem {
   public readonly group = new THREE.Group();
   public readonly roadMaterial: THREE.MeshStandardMaterial;
   public readonly waterMaterial: THREE.ShaderMaterial;
+  public seaMesh: THREE.Mesh | null = null;
+  public readonly roadMeshes: THREE.Mesh[] = [];
 
+  private readonly roadReflUniforms = {
+    uRoadReflMap: { value: null as THREE.Texture | null },
+    uRoadReflMatrix: { value: new THREE.Matrix4() },
+    uRoadWetness: { value: 0.0 },
+    uHasRoadRefl: { value: 0.0 },
+  };
   private readonly roadNetwork: RoadNetwork;
   private readonly coastalMiniParkings: CoastalMiniParkingZone[];
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -38,7 +46,7 @@ export class TerrainSystem {
     this.coastalMiniParkings = computeCoastalLinkMiniParkings(roadNetwork);
     this.group.name = 'MediterraneanTerrainSystem';
 
-    // 1. Photorealistic Road PBR material (real asphalt aggregate + dynamic wet rain reflections)
+    // 1. Photorealistic Road PBR material (real asphalt aggregate + real-time wet-road planar reflections)
     this.roadMaterial = new THREE.MeshStandardMaterial({
       map: textures.asphaltMap,
       roughnessMap: textures.asphaltRoughness,
@@ -50,6 +58,77 @@ export class TerrainSystem {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    this.roadMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uRoadReflMap = this.roadReflUniforms.uRoadReflMap;
+      shader.uniforms.uRoadReflMatrix = this.roadReflUniforms.uRoadReflMatrix;
+      shader.uniforms.uRoadWetness = this.roadReflUniforms.uRoadWetness;
+      shader.uniforms.uHasRoadRefl = this.roadReflUniforms.uHasRoadRefl;
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform mat4 uRoadReflMatrix;
+          varying vec3 vRoadWorldPos;
+          varying vec4 vRoadReflCoord;`,
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+          vec4 roadWp = modelMatrix * vec4(transformed, 1.0);
+          vRoadWorldPos = roadWp.xyz;
+          vRoadReflCoord = uRoadReflMatrix * roadWp;`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform sampler2D uRoadReflMap;
+          uniform float uRoadWetness;
+          uniform float uHasRoadRefl;
+          varying vec3 vRoadWorldPos;
+          varying vec4 vRoadReflCoord;
+          float roadHash21(vec2 p) {
+            p = fract(p * vec2(127.1, 311.7));
+            p += dot(p, p + 34.23);
+            return fract(p.x * p.y);
+          }
+          float roadNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = roadHash21(i);
+            float b = roadHash21(i + vec2(1.0, 0.0));
+            float c = roadHash21(i + vec2(0.0, 1.0));
+            float d = roadHash21(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          if (uHasRoadRefl > 0.5 && uRoadWetness > 0.02 && vRoadReflCoord.w > 0.001) {
+            vec3 roadToCam = cameraPosition - vRoadWorldPos;
+            float roadDist = length(roadToCam);
+            float roadDistFade = 1.0 - smoothstep(140.0, 420.0, roadDist);
+            vec3 roadV = roadToCam / max(roadDist, 0.001);
+            float roadNdotV = max(roadV.y, 0.0);
+            float roadFresnel = 0.04 + 0.96 * pow(1.0 - roadNdotV, 3.6);
+            float p1 = roadNoise(vRoadWorldPos.xz * 0.14);
+            float p2 = roadNoise(vRoadWorldPos.xz * 0.37 + vec2(11.3, 4.7));
+            float puddle = smoothstep(0.32, 0.72, p1 * 0.65 + p2 * 0.35);
+            vec2 reflUv = vRoadReflCoord.xy / vRoadReflCoord.w;
+            float rippleDistort = (p2 - 0.5) * 0.008 * (1.0 - puddle * 0.55);
+            reflUv += vec2(rippleDistort, rippleDistort * 0.6);
+            vec2 edgeDist = min(reflUv, 1.0 - reflUv);
+            float edgeFade = smoothstep(0.0, 0.06, min(edgeDist.x, edgeDist.y));
+            vec3 planarCol = texture2D(uRoadReflMap, clamp(reflUv, 0.002, 0.998)).rgb;
+            float reflWeight = clamp(uRoadWetness * roadFresnel * (0.28 + 0.58 * puddle) * edgeFade * roadDistFade, 0.0, 0.72);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, planarCol, reflWeight);
+          }`,
+        );
+    };
     this.materials.push(this.roadMaterial);
 
     // 2. Bake coastal elevation DataTexture for GTA 6 shoreline depth & breaking surf foam
@@ -74,13 +153,18 @@ export class TerrainSystem {
         uSunsetFactor: { value: 0.0 },
         uCoastMap: { value: this.coastHeightTex },
         uWorldSize: { value: WORLD_SIZE },
+        uReflMap: { value: null as THREE.Texture | null },
+        uReflMatrix: { value: new THREE.Matrix4() },
+        uHasPlanarRefl: { value: 0.0 },
       },
       vertexShader: `
         uniform float uTime;
+        uniform mat4 uReflMatrix;
 
         varying vec3 vWorldPos;
         varying vec3 vWaveNormal;
         varying float vCrest;
+        varying vec4 vReflCoord;
 
         // Analytical Gerstner wave helper
         vec3 gerstnerWave(vec2 xz, vec2 dir, float steepness, float wavelength, float speed, inout vec3 tangent, inout vec3 binormal) {
@@ -132,6 +216,7 @@ export class TerrainSystem {
           vWorldPos = worldBase.xyz;
           vWaveNormal = normalize(cross(binormal, tangent));
           vCrest = clamp(disp.y * 1.15 + 0.35, 0.0, 1.0);
+          vReflCoord = uReflMatrix * vec4(worldBase.x, 0.0, worldBase.z, 1.0);
 
           gl_Position = projectionMatrix * viewMatrix * worldBase;
         }
@@ -148,10 +233,13 @@ export class TerrainSystem {
         uniform float uSunsetFactor;
         uniform sampler2D uCoastMap;
         uniform float uWorldSize;
+        uniform sampler2D uReflMap;
+        uniform float uHasPlanarRefl;
 
         varying vec3 vWorldPos;
         varying vec3 vWaveNormal;
         varying float vCrest;
+        varying vec4 vReflCoord;
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -212,9 +300,9 @@ export class TerrainSystem {
           float NdotV = max(dot(N, V), 0.0);
           float fresnel = 0.025 + 0.975 * pow(1.0 - NdotV, 4.6);
 
-          // Deep pelagic navy vs. crystal shallow turquoise (shifts to moody dark twilight slate-bronze at sunset like Photo 1)
-          vec3 deepCol = mix(vec3(0.012, 0.045, 0.095), vec3(0.018, 0.145, 0.255), uDayFactor);
-          vec3 shallowCol = mix(vec3(0.025, 0.12, 0.16), vec3(0.045, 0.44, 0.49), uDayFactor);
+          // Deep pelagic navy vs. crystal shallow turquoise (ink-dark at night like real life)
+          vec3 deepCol = mix(vec3(0.001, 0.003, 0.008), vec3(0.018, 0.145, 0.255), uDayFactor);
+          vec3 shallowCol = mix(vec3(0.003, 0.008, 0.014), vec3(0.045, 0.44, 0.49), uDayFactor);
           vec3 sunsetDeep = vec3(0.032, 0.026, 0.036);
           vec3 sunsetShallow = vec3(0.062, 0.046, 0.052);
           deepCol = mix(deepCol, sunsetDeep, uSunsetFactor * 0.90);
@@ -222,10 +310,10 @@ export class TerrainSystem {
           float shallowMask = 1.0 - smoothstep(0.0, 5.2, waterDepth);
           vec3 waterBody = mix(deepCol, shallowCol, shallowMask);
 
-          // Subsurface Scattering (SSS): turquoise in daytime, suppressed during moody twilight sunset
+          // Subsurface Scattering (SSS): turquoise in daytime, completely extinguished in real darkness
           float sssView = pow(clamp(dot(V, -L + N * 0.48), 0.0, 1.0), 3.4);
           float sssCrest = smoothstep(0.28, 0.92, vCrest) * (0.4 + 0.6 * sssView);
-          vec3 sssColor = vec3(0.04, 0.56, 0.58) * (0.28 + 0.72 * uDayFactor) * (1.0 - uSunsetFactor * 0.88);
+          vec3 sssColor = vec3(0.04, 0.56, 0.58) * uDayFactor * (1.0 - uSunsetFactor * 0.88);
           waterBody += sssColor * sssCrest * (0.45 + 0.35 * shallowMask);
 
           // Sky reflection color matching live AtmosphereSystem sky gradient
@@ -244,6 +332,17 @@ export class TerrainSystem {
           float reflSun = max(dot(R, L), 0.0);
           float lowSunBoost = smoothstep(0.32, 0.015, L.y) * smoothstep(-0.04, 0.025, L.y);
           skyRefl += mix(uSunColor, vec3(1.0, 0.36, 0.08), uSunsetFactor) * pow(reflSun, 7.5) * (0.35 + lowSunBoost * 0.95) * max(uDayFactor, lowSunBoost);
+
+          // Real-time planar reflection of coastline, cliffs, bridges, palms, clouds & sky
+          if (uHasPlanarRefl > 0.5 && vReflCoord.w > 0.001) {
+            vec2 reflUv = vReflCoord.xy / vReflCoord.w;
+            reflUv += N.xz * (0.028 + 0.024 * detailFade);
+            vec2 edgeDist = min(reflUv, 1.0 - reflUv);
+            float edgeFade = smoothstep(0.0, 0.065, min(edgeDist.x, edgeDist.y));
+            float distFadeRefl = 1.0 - smoothstep(420.0, 1650.0, dist);
+            vec3 planarRefl = texture2D(uReflMap, clamp(reflUv, 0.002, 0.998)).rgb;
+            skyRefl = mix(skyRefl, planarRefl, clamp(edgeFade * distFadeRefl * 0.86, 0.0, 0.9));
+          }
 
           vec3 color = mix(waterBody, skyRefl, clamp(fresnel * mix(0.92, 0.86, uSunsetFactor), 0.0, 0.95));
 
@@ -270,7 +369,7 @@ export class TerrainSystem {
           float whitecap = smoothstep(0.76, 0.96, vCrest * 0.85 + foamNoise * 0.35) * 0.32 * detailFade;
           float totalFoam = clamp(max(shoreFoam * 0.88, edgeFoam) + whitecap, 0.0, 1.0);
 
-          vec3 foamCol = mix(vec3(0.42, 0.52, 0.64), vec3(0.95, 0.97, 0.99), uDayFactor);
+          vec3 foamCol = mix(vec3(0.045, 0.055, 0.08), vec3(0.95, 0.97, 0.99), uDayFactor);
           foamCol = mix(foamCol, vec3(0.48, 0.30, 0.26), uSunsetFactor * 0.78);
           foamCol = mix(foamCol, uSunColor * 1.02, 0.22 * sunVis);
           color = mix(color, foamCol, totalFoam * mix(0.86, 0.65, uSunsetFactor));
@@ -991,20 +1090,40 @@ export class TerrainSystem {
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     this.group.add(mesh);
+    this.roadMeshes.push(mesh);
     this.geometries.push(geo);
   }
 
   private buildOceanMesh(): void {
-    const seaGeo = new THREE.PlaneGeometry(4800, 4800, 160, 160);
+    const seaGeo = new THREE.PlaneGeometry(4800, 4800, 240, 240);
     seaGeo.rotateX(-Math.PI / 2);
     const seaMesh = new THREE.Mesh(seaGeo, this.waterMaterial);
     seaMesh.position.y = SEA_LEVEL;
+    this.seaMesh = seaMesh;
     this.group.add(seaMesh);
     this.geometries.push(seaGeo);
   }
 
+  public setOceanPlanarReflection(texture: THREE.Texture | null, matrix: THREE.Matrix4 | null): void {
+    const u = this.waterMaterial.uniforms;
+    u.uReflMap.value = texture;
+    if (matrix) {
+      u.uReflMatrix.value.copy(matrix);
+    }
+    u.uHasPlanarRefl.value = texture && matrix ? 1.0 : 0.0;
+  }
+
+  public setRoadPlanarReflection(texture: THREE.Texture | null, matrix: THREE.Matrix4 | null): void {
+    this.roadReflUniforms.uRoadReflMap.value = texture;
+    if (matrix) {
+      this.roadReflUniforms.uRoadReflMatrix.value.copy(matrix);
+    }
+    this.roadReflUniforms.uHasRoadRefl.value = texture && matrix ? 1.0 : 0.0;
+  }
+
   public setRoadWetness(wetness: number): void {
     // 0 = sun-baked dry asphalt, 1 = glistening rain-soaked asphalt reflecting sky & headlights
+    this.roadReflUniforms.uRoadWetness.value = wetness;
     this.roadMaterial.roughness = lerp(0.84, 0.15, wetness);
     this.roadMaterial.metalness = lerp(0.06, 0.26, wetness);
     this.roadMaterial.envMapIntensity = lerp(0.85, 2.35, wetness);

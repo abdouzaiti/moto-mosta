@@ -9,6 +9,7 @@ export interface InputCallbacks {
   onToggleLeftSignal?: () => void;
   onToggleRightSignal?: () => void;
   onToggleHazardSignal?: () => void;
+  onToggleHeadlight?: () => void;
 }
 
 export class InputManager {
@@ -110,6 +111,8 @@ export class InputManager {
         this.callbacks.onToggleRightSignal?.();
       } else if (e.code === 'KeyH') {
         this.callbacks.onToggleHazardSignal?.();
+      } else if (e.code === 'KeyL') {
+        this.callbacks.onToggleHeadlight?.();
       }
     }
 

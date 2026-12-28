@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Camera,
   CloudRain,
@@ -17,12 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import type { GameSettings, TelemetryData, WeatherType, WorldPOI } from '../../config/types';
+import { GoogleMapsCoastalPanel } from '../maps/GoogleMapsCoastalPanel';
 import { SettingsPanel } from '../settings/SettingsPanel';
 
 interface PauseMenuProps {
   pois: WorldPOI[];
   telemetry: TelemetryData;
   settings: GameSettings;
+  initialTab?: PauseTab;
   isFullscreen: boolean;
   isStandalone: boolean;
   isInstallable: boolean;
@@ -42,7 +44,7 @@ interface PauseMenuProps {
   onResetBike: () => void;
 }
 
-type PauseTab = 'settings' | 'map' | 'controls';
+export type PauseTab = 'settings' | 'map' | 'controls';
 
 function formatClock(hours: number): string {
   const h = Math.floor(hours) % 24;
@@ -60,6 +62,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   pois,
   telemetry,
   settings,
+  initialTab = 'settings',
   isFullscreen,
   isStandalone,
   isInstallable,
@@ -78,7 +81,11 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
   onFastTravel,
   onResetBike,
 }) => {
-  const [tab, setTab] = useState<PauseTab>('settings');
+  const [tab, setTab] = useState<PauseTab>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const isNight = settings.timeOfDay < 6 || settings.timeOfDay >= 19.5;
   const isSunset =
@@ -235,7 +242,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
           {(
             [
               { id: 'settings', label: 'Parameters', icon: SlidersHorizontal },
-              { id: 'map', label: 'Destinations', icon: MapPin },
+              { id: 'map', label: 'Google Map & POIs', icon: MapPin },
               { id: 'controls', label: 'Controls', icon: RotateCcw },
             ] as const
           ).map((t) => {
@@ -272,41 +279,50 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
           )}
 
           {tab === 'map' && (
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-slate-300">
-                  Fast travel to any coastal road, beach, village, gas station, or overlook.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetBike();
-                    onResume();
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Return to Road
-                </button>
-              </div>
+            <div className="space-y-5">
+              <GoogleMapsCoastalPanel telemetry={telemetry} useMetric={settings.useMetric} />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {pois.map((poi) => (
+              <div className="pt-4 border-t border-white/10 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      In-Game Coastal Fast Travel
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Teleport your motorcycle to any Mostaganem road, beach, station, or overlook.
+                    </p>
+                  </div>
                   <button
-                    key={poi.id}
                     type="button"
-                    onClick={() => onFastTravel(poi)}
-                    className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                    onClick={() => {
+                      onResetBike();
+                      onResume();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <div>
-                      <div className="text-sm font-semibold text-white">{poi.name}</div>
-                      <div className="text-xs text-slate-400 mt-0.5">{poi.subtitle}</div>
-                    </div>
-                    <span className="text-xs font-medium text-amber-400 whitespace-nowrap">
-                      Ride Here
-                    </span>
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Return to Road
                   </button>
-                ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {pois.map((poi) => (
+                    <button
+                      key={poi.id}
+                      type="button"
+                      onClick={() => onFastTravel(poi)}
+                      className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-sm font-semibold text-white">{poi.name}</div>
+                        <div className="text-xs text-slate-400 mt-0.5">{poi.subtitle}</div>
+                      </div>
+                      <span className="text-xs font-medium text-amber-400 whitespace-nowrap">
+                        Ride Here
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -324,6 +340,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
                   ['C', 'Switch First-Person / Chase Camera'],
                   ['E', 'Refuel at Gas Station / Rest at Café'],
                   ['G', 'Open 3D Garage & Customization'],
+                  ['M', 'Open Interactive Google Map'],
                   ['R', 'Return Motorcycle to Nearest Road'],
                   ['ESC', 'Menu & Parameters'],
                 ].map(([key, action]) => (

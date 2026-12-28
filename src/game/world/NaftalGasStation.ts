@@ -684,8 +684,8 @@ export function buildNaftalGasStations(
     new THREE.Vector3(0.56, 1.32, 0),
     new THREE.Vector3(0.52, 2.28, 0),
   ]);
-  const archTubeGeoL = trackGeo(new THREE.TubeGeometry(archTubeCurveL, 14, 0.072, 10, false));
-  const archTubeGeoR = trackGeo(new THREE.TubeGeometry(archTubeCurveR, 14, 0.072, 10, false));
+  const archTubeGeoL = trackGeo(new THREE.TubeGeometry(archTubeCurveL, 28, 0.072, 20, false));
+  const archTubeGeoR = trackGeo(new THREE.TubeGeometry(archTubeCurveR, 28, 0.072, 20, false));
 
   // Looping rubber fuel hoses on outer sides of the dispenser
   const hoseCurveL = new THREE.CatmullRomCurve3([
@@ -700,8 +700,8 @@ export function buildNaftalGasStations(
     new THREE.Vector3(0.88, 0.42, 0.18),
     new THREE.Vector3(0.64, 0.92, 0.14),
   ]);
-  const hoseGeoL = trackGeo(new THREE.TubeGeometry(hoseCurveL, 16, 0.022, 7, false));
-  const hoseGeoR = trackGeo(new THREE.TubeGeometry(hoseCurveR, 16, 0.022, 7, false));
+  const hoseGeoL = trackGeo(new THREE.TubeGeometry(hoseCurveL, 32, 0.022, 14, false));
+  const hoseGeoR = trackGeo(new THREE.TubeGeometry(hoseCurveR, 32, 0.022, 14, false));
 
   const pumpHeaderGeo = trackGeo(new THREE.BoxGeometry(1.52, 0.34, 0.52));
   const pumpConsoleGeo = trackGeo(new THREE.BoxGeometry(0.96, 1.02, 0.44));
@@ -787,7 +787,7 @@ export function buildNaftalGasStations(
     topBar.position.set(0, 1.32, 0);
     const tray = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.74, 0.24, 0.42)), redFireStandMat);
     tray.position.set(0, 0.28, 0);
-    const ext = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.62, 10)), redFireStandMat);
+    const ext = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.62, 20)), redFireStandMat);
     ext.position.set(0, 0.72, 0);
     f.add(frameL, frameR, topBar, tray, ext);
     return f;
@@ -880,7 +880,7 @@ export function buildNaftalGasStations(
     const islandXs = [-11.5, -4.5, 2.5];
     const islandGeo = trackGeo(new THREE.BoxGeometry(1.65, 0.24, 9.6));
     const islandTopGeo = trackGeo(new THREE.BoxGeometry(1.52, 0.08, 9.45));
-    const bullnoseGeo = trackGeo(new THREE.CylinderGeometry(0.825, 0.825, 0.24, 14));
+    const bullnoseGeo = trackGeo(new THREE.CylinderGeometry(0.825, 0.825, 0.24, 32));
     const colGeo = trackGeo(new THREE.BoxGeometry(0.46, 5.7, 0.46));
     const colCapGeo = trackGeo(new THREE.BoxGeometry(1.2, 0.36, 1.2));
     const lightboxBodyGeo = trackGeo(new THREE.BoxGeometry(0.32, 1.38, 1.95));
@@ -908,7 +908,7 @@ export function buildNaftalGasStations(
         islandGroup.add(bull);
 
         const bullTop = new THREE.Mesh(
-          trackGeo(new THREE.CylinderGeometry(0.76, 0.76, 0.07, 14)),
+          trackGeo(new THREE.CylinderGeometry(0.76, 0.76, 0.07, 32)),
           naftalYellowMat,
         );
         bullTop.position.set(0, 0.25, endZ);
@@ -1036,7 +1036,7 @@ export function buildNaftalGasStations(
 
     // 6. Secondary High Pole-Mounted NAFTAL Highway Logo Sign (Photo 1 behind totem!)
     const highPole = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 9.6, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 9.6, 20)),
       silverSteelMat,
     );
     highPole.position.set(-16.2, 4.9, 1.2);
@@ -1075,10 +1075,10 @@ export function buildNaftalGasStations(
     g.add(curbRight);
 
     // Row of 5 Flagpoles along the left grassy entrance strip (Algerian flag first, then NAFTAL yellow flags!)
-    const flagpoleGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.065, 5.8, 8));
+    const flagpoleGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.065, 5.8, 16));
     const flagClothGeo = trackGeo(new THREE.PlaneGeometry(1.75, 1.12));
-    const globeGeo = trackGeo(new THREE.SphereGeometry(0.24, 10, 10));
-    const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.85, 8));
+    const globeGeo = trackGeo(new THREE.SphereGeometry(0.24, 20, 16));
+    const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.85, 16));
 
     for (let f = 0; f < 5; f++) {
       const fz = 8.4 - f * 2.75;

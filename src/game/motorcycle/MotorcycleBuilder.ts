@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { BikeCustomization, MotorcycleSpec } from '../../config/types';
+import type { BikeCustomization, HeadlightMode, MotorcycleSpec } from '../../config/types';
 import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import { buildBmwM1000RR } from './BmwM1000RRBuilder';
 import { buildKawasakiZ1000 } from './KawasakiZ1000Builder';
 import { buildYamahaTMax530 } from './YamahaTMaxBuilder';
+import { applyFinishToClearCoat, cloneGlbScene, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
+import { buildMotorcycleLampRig, type LampProfileId } from './lampOptics';
 
 export interface BuiltMotorcycleRig {
   root: THREE.Group;
@@ -23,7 +24,12 @@ export interface BuiltMotorcycleRig {
   rimMaterials: THREE.MeshStandardMaterial[];
   setMirrorTexture: (texture: THREE.Texture | null) => void;
   setSpeedUnit: (useMetric: boolean) => void;
-  updateFromPhysics: (state: MotorcyclePhysicsState, isNightOrTunnel: boolean) => void;
+  updateFromPhysics: (
+    state: MotorcyclePhysicsState,
+    isNightOrTunnel: boolean,
+    headlightMode?: HeadlightMode,
+    nightFactor?: number,
+  ) => void;
   applyCustomization: (custom: BikeCustomization) => void;
   dispose: () => void;
 }
@@ -88,20 +94,27 @@ export function buildMotorcycleRig(
   const paintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(customization.primaryColor),
-      metalness: customization.finish === 'metallic' ? 0.68 : customization.finish === 'gloss' ? 0.2 : 0.15,
-      roughness: customization.finish === 'matte' ? 0.62 : 0.18,
-      clearcoat: customization.finish === 'matte' ? 0.08 : 1.0,
-      clearcoatRoughness: 0.08,
+      metalness: customization.finish === 'metallic' ? 0.72 : customization.finish === 'gloss' ? 0.18 : 0.12,
+      roughness: customization.finish === 'matte' ? 0.62 : 0.14,
+      clearcoat: customization.finish === 'matte' ? 0.12 : 1.0,
+      clearcoatRoughness: customization.finish === 'matte' ? 0.42 : 0.03,
+      ior: 1.52,
+      reflectivity: 1.0,
+      envMapIntensity: customization.finish === 'matte' ? 1.05 : 1.48,
     }),
   );
   paintMaterials.push(paintMat);
 
   const accentMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(customization.accentColor),
       map: textures.carbonMap,
-      roughness: 0.36,
+      roughness: 0.3,
       metalness: 0.25,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.06,
+      ior: 1.52,
+      envMapIntensity: 1.35,
     }),
   );
 
@@ -125,8 +138,10 @@ export function buildMotorcycleRig(
     new THREE.MeshPhysicalMaterial({
       color: 0xe8edf5,
       metalness: 0.96,
-      roughness: 0.1,
-      clearcoat: 0.5,
+      roughness: 0.08,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.025,
+      envMapIntensity: 1.5,
     }),
   );
 
@@ -317,7 +332,7 @@ export function buildMotorcycleRig(
     const tireTube = tireWidth * 0.48;
     const tireMajor = wheelRadius - tireTube * 0.78;
     const tireMesh = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(tireMajor, tireTube, 18, 32)),
+      trackGeo(new THREE.TorusGeometry(tireMajor, tireTube, 28, 56)),
       tireMat,
     );
     tireMesh.rotation.y = Math.PI / 2;
@@ -327,7 +342,7 @@ export function buildMotorcycleRig(
 
     // Outer rim barrel
     const rimRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(wheelRadius - tireTube * 1.15, 0.022, 10, 28)),
+      trackGeo(new THREE.TorusGeometry(wheelRadius - tireTube * 1.15, 0.022, 20, 48)),
       rimMat,
     );
     rimRing.rotation.y = Math.PI / 2;
@@ -335,7 +350,7 @@ export function buildMotorcycleRig(
 
     // Hub
     const hub = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.058, 0.058, tireWidth * 0.72, 14)),
+      trackGeo(new THREE.CylinderGeometry(0.058, 0.058, tireWidth * 0.72, 28)),
       rimMat,
     );
     hub.rotation.z = Math.PI / 2;
@@ -350,7 +365,7 @@ export function buildMotorcycleRig(
     }
 
     // Brake disc(s)
-    const discGeo = trackGeo(new THREE.CylinderGeometry(0.155, 0.155, 0.008, 22));
+    const discGeo = trackGeo(new THREE.CylinderGeometry(0.155, 0.155, 0.008, 44));
     const discLeft = new THREE.Mesh(discGeo, brakeDiscMat);
     discLeft.rotation.z = Math.PI / 2;
     discLeft.position.x = -tireWidth * 0.44;
@@ -382,7 +397,7 @@ export function buildMotorcycleRig(
 
   // Cylinder head & clutch cover detail
   const clutchCover = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.39, 16)),
+    trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.39, 32)),
     engineMat,
   );
   clutchCover.rotation.z = Math.PI / 2;
@@ -416,14 +431,14 @@ export function buildMotorcycleRig(
     new THREE.Vector3(0.22, 0.38, -0.58),
   ]);
   const exhaustPipe = new THREE.Mesh(
-    trackGeo(new THREE.TubeGeometry(exhaustCurve, 20, 0.026, 10, false)),
+    trackGeo(new THREE.TubeGeometry(exhaustCurve, 40, 0.026, 20, false)),
     exhaustMat,
   );
   exhaustPipe.castShadow = true;
   chassisGroup.add(exhaustPipe);
 
   const muffler = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.048, 0.058, 0.44, 14)),
+    trackGeo(new THREE.CylinderGeometry(0.048, 0.058, 0.44, 28)),
     exhaustMat,
   );
   muffler.position.set(0.23, 0.42, -0.66);
@@ -432,7 +447,7 @@ export function buildMotorcycleRig(
   chassisGroup.add(muffler);
 
   const mufflerTip = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.044, 0.049, 0.07, 14)),
+    trackGeo(new THREE.CylinderGeometry(0.044, 0.049, 0.07, 28)),
     accentMat,
   );
   mufflerTip.position.set(0.23, 0.48, -0.87);
@@ -451,7 +466,7 @@ export function buildMotorcycleRig(
 
   // Rounded upper tank crown & knee cutouts
   const tankCrown = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.52, 16)),
+    trackGeo(new THREE.CylinderGeometry(0.16, 0.19, 0.52, 32)),
     paintMat,
   );
   tankCrown.rotation.x = Math.PI / 2;
@@ -462,7 +477,7 @@ export function buildMotorcycleRig(
 
   // Machined aluminum fuel filler cap
   const fuelCap = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.045, 0.048, 0.015, 16)),
+    trackGeo(new THREE.CylinderGeometry(0.045, 0.048, 0.015, 32)),
     chromeMat,
   );
   fuelCap.position.set(0, 0.175, 0.05);
@@ -505,9 +520,9 @@ export function buildMotorcycleRig(
   chassisGroup.add(proceduralBrakeHalo);
 
   // Rear Clignotants (Left +X & Right -X Turn Signals) for procedural motorcycles
-  const procStalkGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.009, 0.045, 10));
-  const procBlinkerPodGeo = trackGeo(new THREE.CylinderGeometry(0.015, 0.013, 0.032, 12));
-  const procBlinkerLensGeo = trackGeo(new THREE.SphereGeometry(0.015, 12, 10));
+  const procStalkGeo = trackGeo(new THREE.CylinderGeometry(0.008, 0.009, 0.045, 16));
+  const procBlinkerPodGeo = trackGeo(new THREE.CylinderGeometry(0.015, 0.013, 0.032, 20));
+  const procBlinkerLensGeo = trackGeo(new THREE.SphereGeometry(0.015, 20, 16));
   const procHaloPlaneGeo = trackGeo(new THREE.PlaneGeometry(0.16, 0.16));
 
   for (const side of [-1, 1]) {
@@ -608,7 +623,7 @@ export function buildMotorcycleRig(
   } else if (spec.category === 'cafe_racer') {
     // Classic rounded seat hump + side number plates
     const hump = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.145, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+      trackGeo(new THREE.SphereGeometry(0.145, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.55)),
       paintMat,
     );
     hump.scale.set(0.95, 0.9, 1.45);
@@ -633,7 +648,7 @@ export function buildMotorcycleRig(
 
   // Rear coilover monoshock
   const rearShock = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.26, 10)),
+    trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.26, 20)),
     caliperMat,
   );
   rearShock.position.set(0, 0.14, -0.12);
@@ -658,7 +673,7 @@ export function buildMotorcycleRig(
   // Inverted USD Front Forks (upper gold tube + lower chrome stanchion)
   for (const side of [-1, 1]) {
     const upperFork = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.027, 0.025, 0.48, 12)),
+      trackGeo(new THREE.CylinderGeometry(0.027, 0.025, 0.48, 24)),
       goldForkMat,
     );
     upperFork.position.set(side * 0.115, -0.18, 0);
@@ -666,7 +681,7 @@ export function buildMotorcycleRig(
     forkAssembly.add(upperFork);
 
     const lowerFork = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.36, 12)),
+      trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.36, 24)),
       chromeMat,
     );
     lowerFork.position.set(side * 0.115, -0.5, 0);
@@ -694,7 +709,7 @@ export function buildMotorcycleRig(
 
   for (const side of [-1, 1]) {
     const bar = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.014, 0.014, barWidth * 0.46, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.014, 0.014, barWidth * 0.46, 20)),
       frameMat,
     );
     bar.rotation.z = Math.PI / 2;
@@ -703,7 +718,7 @@ export function buildMotorcycleRig(
     steeringGroup.add(bar);
 
     const grip = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.019, 0.019, 0.13, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.019, 0.019, 0.13, 20)),
       tireMat,
     );
     grip.rotation.z = Math.PI / 2;
@@ -721,7 +736,7 @@ export function buildMotorcycleRig(
 
     // Rear-view Mirrors (clearly visible in First-Person Cockpit View!)
     const mirrorStem = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 8)),
+      trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 14)),
       accentMat,
     );
     mirrorStem.position.set(side * 0.25, barHeight + 0.09, 0.05);
@@ -779,7 +794,7 @@ export function buildMotorcycleRig(
   // Nose cowl / Headlight & Windscreen
   if (spec.category === 'cafe_racer') {
     const headlampShell = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.095, 0.075, 0.12, 20)),
+      trackGeo(new THREE.CylinderGeometry(0.095, 0.075, 0.12, 36)),
       chromeMat,
     );
     headlampShell.rotation.x = Math.PI / 2;
@@ -852,7 +867,7 @@ export function buildMotorcycleRig(
   forkAssembly.add(frontWheelGroup);
 
   const frontFender = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(wheelRadius + 0.025, 0.055, 8, 16, Math.PI * 0.48)),
+    trackGeo(new THREE.TorusGeometry(wheelRadius + 0.025, 0.055, 16, 32, Math.PI * 0.48)),
     accentMat,
   );
   frontFender.rotation.y = Math.PI / 2;
@@ -864,40 +879,27 @@ export function buildMotorcycleRig(
   const proceduralMeshes = [...chassisGroup.children];
   let isDisposed = false;
   let loadedGltfRoot: THREE.Object3D | null = null;
+  let gltfSteeringPivot: THREE.Group | null = null;
   let gltfFrontWheelPivot: THREE.Group | null = null;
   let gltfRearWheelPivot: THREE.Group | null = null;
   const klightStopMats: THREE.MeshStandardMaterial[] = [];
   const klightLeftBlinkMats: THREE.MeshStandardMaterial[] = [];
   const klightRightBlinkMats: THREE.MeshStandardMaterial[] = [];
+  const klightHeadlightMats: THREE.MeshStandardMaterial[] = [];
 
-  // --- Dynamic Headlight SpotLight & Subtle Volumetric Cone (Night / Tunnel) ---
-  const headlightSpot = new THREE.SpotLight(0xfff4dc, 0, 75, Math.PI / 4.2, 0.52, 1.35);
-  headlightSpot.position.set(0, 0.92, frontZ + 0.18);
-  headlightSpot.castShadow = false; // Keep shadow casters strictly <= 1 sun light for 60fps
-  chassisGroup.add(headlightSpot);
-
-  const headlightTarget = new THREE.Object3D();
-  headlightTarget.position.set(0, 0.25, frontZ + 22);
-  chassisGroup.add(headlightTarget);
-  headlightSpot.target = headlightTarget;
-
-  const beamGeo = trackGeo(new THREE.ConeGeometry(2.6, 16, 16, 1, true));
-  beamGeo.translate(0, -8, 0);
-  beamGeo.rotateX(-Math.PI / 2);
-  const beamMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xfff3d4,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  );
-  const headlightBeamMesh = new THREE.Mesh(beamGeo, beamMat);
-  headlightBeamMesh.position.set(0, 0.9, frontZ + 0.22);
-  headlightBeamMesh.rotation.x = 0.05;
-  chassisGroup.add(headlightBeamMesh);
+  // --- Bike-Specific Headlight Rig (Classic 3200K round chrome halogen for K-Light 202,
+  //     or category-matched optics for procedural bikes) ---
+  const lampProfileId: LampProfileId =
+    spec.id === 'keeway_klight_202'
+      ? 'keeway_klight_202'
+      : spec.category === 'cruiser'
+        ? 'cafe_racer'
+        : spec.category;
+  const lampRig = buildMotorcycleLampRig(lampProfileId);
+  chassisGroup.add(lampRig.group);
+  const headlightSpot = lampRig.mainSpot;
+  const headlightTarget = lampRig.mainTarget;
+  const headlightBeamMesh = lampRig.primaryBeamMesh;
 
   // Subtle Rear Brake PointLight illuminating the rear tire & road when braking ("Feu de stop")
   const brakePointLight = new THREE.PointLight(0xff1e1e, 0.15, 4.5, 2.0);
@@ -917,9 +919,26 @@ export function buildMotorcycleRig(
   let useMetricUnit = true;
 
   if (spec.gltfModelUrl) {
+    const KLIGHT_STEER_Z = 0.405;
+    const klightSteerGroup = new THREE.Group();
+    klightSteerGroup.name = 'KLightSteerGroup';
+    klightSteerGroup.position.set(0, 0, KLIGHT_STEER_Z);
+    chassisGroup.add(klightSteerGroup);
+    gltfSteeringPivot = klightSteerGroup;
+
+    // Move K-Light round headlight beam rig onto the turning steering pivot so headlight tracks handlebars!
+    chassisGroup.remove(lampRig.group);
+    lampRig.group.position.z = -KLIGHT_STEER_Z;
+    klightSteerGroup.add(lampRig.group);
+
     const klightCockpitGroup = new THREE.Group();
     klightCockpitGroup.name = 'KLightCockpitAccessories';
     chassisGroup.add(klightCockpitGroup);
+
+    // Sub-group turning WITH the K-Light handlebars (speedo, mirrors, master cylinder, clamp bolts, crown nut, fork caps, front blinkers)
+    const klightSteerAccessories = new THREE.Group();
+    klightSteerAccessories.position.set(0, 0, -KLIGHT_STEER_Z);
+    klightSteerGroup.add(klightSteerAccessories);
 
     // 1. Keeway K-Light Round Electric-Blue Backlit LCD Speedometer ("Speed Contor")
     // Mounted flush on the exact measured K-Light center handlebar clamp pod (x=0, y=1.138, z=0.452)
@@ -973,7 +992,7 @@ export function buildMotorcycleRig(
     speedoPod.rotation.order = 'YXZ';
     speedoPod.rotation.y = Math.PI;
     speedoPod.rotation.x = -0.56;
-    klightCockpitGroup.add(speedoPod);
+    klightSteerAccessories.add(speedoPod);
 
     // Matte-black cylindrical housing tucked strictly behind the dial face (front cap at z = -0.002)
     const speedoBody = new THREE.Mesh(
@@ -1037,7 +1056,7 @@ export function buildMotorcycleRig(
       // Face backward (-Z) angled slightly inward toward the rider's eyes
       mirrorPod.rotation.y = Math.PI - side * 0.14;
       mirrorPod.rotation.x = -0.04;
-      klightCockpitGroup.add(mirrorPod);
+      klightSteerAccessories.add(mirrorPod);
 
       // Matte-black round bar-end mirror bezel rim
       const mirrorRim = new THREE.Mesh(
@@ -1239,7 +1258,7 @@ export function buildMotorcycleRig(
     masterCylGroup.position.set(-0.248, 1.066, 0.442);
     masterCylGroup.rotation.order = 'YXZ';
     masterCylGroup.rotation.set(-0.06, 0.24, 0.06);
-    klightCockpitGroup.add(masterCylGroup);
+    klightSteerAccessories.add(masterCylGroup);
 
     const mcBody = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.056, 0.025, 0.036)),
@@ -1274,12 +1293,12 @@ export function buildMotorcycleRig(
         const bolt = new THREE.Mesh(allenBoltGeo, chromeMat);
         bolt.position.set(bx, by, bz);
         bolt.rotation.x = -0.35;
-        klightCockpitGroup.add(bolt);
+        klightSteerAccessories.add(bolt);
 
         const recess = new THREE.Mesh(allenRecessGeo, darkKeySlotMat);
         recess.position.set(bx, by + 0.0018, bz - 0.0006);
         recess.rotation.x = -0.35;
-        klightCockpitGroup.add(recess);
+        klightSteerAccessories.add(recess);
       }
     }
 
@@ -1290,7 +1309,7 @@ export function buildMotorcycleRig(
     );
     crownWasher.position.set(0, 1.022, 0.384);
     crownWasher.rotation.x = -0.42;
-    klightCockpitGroup.add(crownWasher);
+    klightSteerAccessories.add(crownWasher);
 
     const crownNut = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.0065, 6)),
@@ -1298,7 +1317,7 @@ export function buildMotorcycleRig(
     );
     crownNut.position.set(0, 1.025, 0.382);
     crownNut.rotation.x = -0.42;
-    klightCockpitGroup.add(crownNut);
+    klightSteerAccessories.add(crownNut);
 
     // Fork-Tube Chrome Top Hex Plugs flanking triple clamp
     for (const side of [-1, 1]) {
@@ -1308,7 +1327,7 @@ export function buildMotorcycleRig(
       );
       forkCap.position.set(side * 0.088, 1.045, 0.405);
       forkCap.rotation.x = -0.42;
-      klightCockpitGroup.add(forkCap);
+      klightSteerAccessories.add(forkCap);
     }
 
     // 5. Invisible-when-off optical glow halos flush on the real klight.glb stop & clignotant lenses
@@ -1324,10 +1343,10 @@ export function buildMotorcycleRig(
     for (const side of [-1, 1]) {
       const haloMat = side === 1 ? leftBlinkerHaloMat : rightBlinkerHaloMat;
 
-      // Flush on real klight.glb front clignotant lens
+      // Flush on real klight.glb front clignotant lens (turns WITH handlebars!)
       const fHalo = new THREE.Mesh(klHaloGeo, haloMat);
       fHalo.position.set(side * 0.188, 0.942, 0.605);
-      klightCockpitGroup.add(fHalo);
+      klightSteerAccessories.add(fHalo);
 
       // Flush on real klight.glb rear clignotant lens
       const rHalo = new THREE.Mesh(klHaloGeo, haloMat);
@@ -1336,14 +1355,12 @@ export function buildMotorcycleRig(
       klightCockpitGroup.add(rHalo);
     }
 
-    const loader = new GLTFLoader();
-    loader.load(
-      spec.gltfModelUrl,
-      (gltf) => {
+    loadGlbTemplate(spec.gltfModelUrl)
+      .then((template) => {
         if (isDisposed) return;
 
         const modelWrapper = new THREE.Group();
-        const model = gltf.scene;
+        const model = cloneGlbScene(template);
 
         // Apply configured forward orientation so nose faces +Z
         if (spec.gltfRotationY) {
@@ -1454,21 +1471,37 @@ export function buildMotorcycleRig(
         };
 
         const bodyGroup = new THREE.Group();
+        const upgradedKlightMats = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
 
         model.traverse((node) => {
           if (!(node instanceof THREE.Mesh)) return;
 
           const mats = Array.isArray(node.material) ? node.material : [node.material];
-          for (const m of mats) {
+          const nextMats = mats.map((m) => {
             if (m instanceof THREE.MeshStandardMaterial) {
-              m.envMapIntensity = 1.15;
               if (m.map) {
                 m.map.anisotropy = isSoftwareGl ? 2 : 8;
                 m.map.needsUpdate = true;
               }
+              if (!m.transparent) {
+                let phys = upgradedKlightMats.get(m);
+                if (!phys) {
+                  phys = upgradeStandardToPhysical(m, {
+                    clearcoat: customization.finish === 'matte' ? 0.14 : 0.86,
+                    clearcoatRoughness: customization.finish === 'matte' ? 0.4 : 0.055,
+                    envMapIntensity: customization.finish === 'matte' ? 1.05 : 1.4,
+                  });
+                  upgradedKlightMats.set(m, phys);
+                  m.dispose();
+                }
+                return phys;
+              }
+              m.envMapIntensity = 1.15;
               m.needsUpdate = true;
             }
-          }
+            return m;
+          });
+          node.material = Array.isArray(node.material) ? nextMats : nextMats[0];
 
           const srcGeo = node.geometry as THREE.BufferGeometry;
           const posAttr = srcGeo.getAttribute('position');
@@ -1501,9 +1534,13 @@ export function buildMotorcycleRig(
           const indexAttr = srcGeo.getIndex();
           const triVertCount = indexAttr ? indexAttr.count : vertCount;
           const bodyTris: number[] = [];
+          const steerTris: number[] = [];
           const stopLampTris: number[] = [];
           const leftBlinkTris: number[] = [];
           const rightBlinkTris: number[] = [];
+          const frontLeftBlinkTris: number[] = [];
+          const frontRightBlinkTris: number[] = [];
+          const headlightTris: number[] = [];
 
           for (let i = 0; i + 2 < triVertCount; i += 3) {
             const ia = indexAttr ? indexAttr.getX(i) : i;
@@ -1571,12 +1608,30 @@ export function buildMotorcycleRig(
             const isFrontRightBlink =
               cx < -0.148 && cx > -0.218 && cy > 0.895 && cy < 0.980 && cz > 0.562 && cz < 0.605 && fnz > -0.25;
 
+            const isHeadlightLens =
+              Math.hypot(cx - 0.002, cy - 0.972) < 0.078 && cz > 0.626 && fnz > 0.66;
+
+            // Entire K-Light cruiser front end (handlebars/"guidon", mirrors, gauge pod, forks, fender, headlight shell)
+            const isSteerTri =
+              (cy > 0.94 && cz > 0.30 && Math.abs(cx) > 0.12) ||
+              (cy > 0.97 && cz > 0.36) ||
+              (cy > 0.24 && cz > 0.44) ||
+              (cy > 0.82 && cz > 0.41 && Math.abs(cx) < 0.14);
+
             if (isStopLens) {
               stopLampTris.push(ia, ib, ic);
-            } else if (isRearLeftBlink || isFrontLeftBlink) {
+            } else if (isRearLeftBlink) {
               leftBlinkTris.push(ia, ib, ic);
-            } else if (isRearRightBlink || isFrontRightBlink) {
+            } else if (isFrontLeftBlink) {
+              frontLeftBlinkTris.push(ia, ib, ic);
+            } else if (isRearRightBlink) {
               rightBlinkTris.push(ia, ib, ic);
+            } else if (isFrontRightBlink) {
+              frontRightBlinkTris.push(ia, ib, ic);
+            } else if (isHeadlightLens) {
+              headlightTris.push(ia, ib, ic);
+            } else if (isSteerTri) {
+              steerTris.push(ia, ib, ic);
             } else {
               bodyTris.push(ia, ib, ic);
             }
@@ -1590,6 +1645,16 @@ export function buildMotorcycleRig(
             mBody.castShadow = true;
             mBody.receiveShadow = true;
             bodyGroup.add(mBody);
+          }
+
+          if (steerTris.length > 0) {
+            const mSteer = new THREE.Mesh(
+              trackGeo(buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, steerTris)),
+              node.material,
+            );
+            mSteer.castShadow = true;
+            mSteer.receiveShadow = true;
+            klightSteerAccessories.add(mSteer);
           }
 
           const cloneLampMaterial = (
@@ -1627,6 +1692,14 @@ export function buildMotorcycleRig(
             bodyGroup.add(mLeft);
           }
 
+          if (frontLeftBlinkTris.length > 0) {
+            const mFrontLeft = new THREE.Mesh(
+              trackGeo(buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, frontLeftBlinkTris)),
+              cloneLampMaterial(0xff9200, 0.0, klightLeftBlinkMats),
+            );
+            klightSteerAccessories.add(mFrontLeft);
+          }
+
           if (rightBlinkTris.length > 0) {
             const mRight = new THREE.Mesh(
               buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, rightBlinkTris),
@@ -1635,7 +1708,22 @@ export function buildMotorcycleRig(
             bodyGroup.add(mRight);
           }
 
-          srcGeo.dispose();
+          if (frontRightBlinkTris.length > 0) {
+            const mFrontRight = new THREE.Mesh(
+              trackGeo(buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, frontRightBlinkTris)),
+              cloneLampMaterial(0xff9200, 0.0, klightRightBlinkMats),
+            );
+            klightSteerAccessories.add(mFrontRight);
+          }
+
+          if (headlightTris.length > 0) {
+            const mHead = new THREE.Mesh(
+              trackGeo(buildBodyGeo(vertCount, bakedPositions, bakedNormals, srcGeo, headlightTris)),
+              cloneLampMaterial(0xffc670, 0.0, klightHeadlightMats),
+            );
+            klightSteerAccessories.add(mHead);
+          }
+
         });
 
         // Procedural Cruiser Tire Tread & Sidewall Texture (seamless 360° wrap)
@@ -1766,7 +1854,7 @@ export function buildMotorcycleRig(
             new THREE.Vector2(rimR + (outerR - rimR) * 0.42, hw * 0.94),
             new THREE.Vector2(rimR - 0.008, rimHW),
           ];
-          const tireGeo = trackGeo(new THREE.LatheGeometry(tirePts, 48));
+          const tireGeo = trackGeo(new THREE.LatheGeometry(tirePts, 72));
           tireGeo.rotateZ(Math.PI / 2);
           const tireMesh = new THREE.Mesh(tireGeo, klightTireMat);
           tireMesh.castShadow = true;
@@ -1782,14 +1870,14 @@ export function buildMotorcycleRig(
             new THREE.Vector2(rimR - 0.014, rimHW * 0.98),
             new THREE.Vector2(rimR - 0.018, rimHW * 0.65),
           ];
-          const rimBarrelGeo = trackGeo(new THREE.LatheGeometry(rimPts, 48));
+          const rimBarrelGeo = trackGeo(new THREE.LatheGeometry(rimPts, 72));
           rimBarrelGeo.rotateZ(Math.PI / 2);
           const rimBarrel = new THREE.Mesh(rimBarrelGeo, klightAlloyMat);
           rimBarrel.castShadow = true;
           wg.add(rimBarrel);
 
           // Twin thin machined alloy pinstripes along outer rim lip
-          const pinGeo = trackGeo(new THREE.TorusGeometry(rimR + 0.002, 0.0022, 8, 48));
+          const pinGeo = trackGeo(new THREE.TorusGeometry(rimR + 0.002, 0.0022, 14, 72));
           for (const side of [-1, 1]) {
             const pin = new THREE.Mesh(pinGeo, klightLipAccentMat);
             pin.rotation.y = Math.PI / 2;
@@ -1800,14 +1888,14 @@ export function buildMotorcycleRig(
           // 3. Machined Center Hub + 5 Chrome Flange Bolts + Valve Stem
           const hubW = Math.min(tireW * 0.88, 0.115);
           const hubMesh = new THREE.Mesh(
-            trackGeo(new THREE.CylinderGeometry(0.052, 0.052, hubW, 24)),
+            trackGeo(new THREE.CylinderGeometry(0.052, 0.052, hubW, 40)),
             klightAlloyMat,
           );
           hubMesh.rotation.z = Math.PI / 2;
           wg.add(hubMesh);
 
           const axleCap = new THREE.Mesh(
-            trackGeo(new THREE.CylinderGeometry(0.022, 0.022, hubW + 0.012, 16)),
+            trackGeo(new THREE.CylinderGeometry(0.022, 0.022, hubW + 0.012, 28)),
             klightLipAccentMat,
           );
           axleCap.rotation.z = Math.PI / 2;
@@ -1867,7 +1955,7 @@ export function buildMotorcycleRig(
           rotorGroup.position.x = discX;
 
           const carrier = new THREE.Mesh(
-            trackGeo(new THREE.CylinderGeometry(discR * 0.68, discR * 0.68, 0.005, 24)),
+            trackGeo(new THREE.CylinderGeometry(discR * 0.68, discR * 0.68, 0.005, 44)),
             klightCarrierMat,
           );
           carrier.rotation.z = Math.PI / 2;
@@ -1885,7 +1973,7 @@ export function buildMotorcycleRig(
           rotorGroup.add(rotorTrackBack);
 
           const rotorEdge = new THREE.Mesh(
-            trackGeo(new THREE.CylinderGeometry(discR, discR, 0.0055, 36, 1, true)),
+            trackGeo(new THREE.CylinderGeometry(discR, discR, 0.0055, 64, 1, true)),
             klightRotorMat,
           );
           rotorEdge.rotation.z = Math.PI / 2;
@@ -1906,7 +1994,7 @@ export function buildMotorcycleRig(
           if (includeSprocket) {
             const spkX = -discSide * Math.min(hw + 0.002, hubW * 0.5 + 0.002);
             const spk = new THREE.Mesh(
-              trackGeo(new THREE.CylinderGeometry(0.106, 0.106, 0.006, 28)),
+              trackGeo(new THREE.CylinderGeometry(0.106, 0.106, 0.006, 48)),
               klightCarrierMat,
             );
             spk.rotation.z = Math.PI / 2;
@@ -1914,7 +2002,7 @@ export function buildMotorcycleRig(
             wg.add(spk);
 
             const spkTeethRing = new THREE.Mesh(
-              trackGeo(new THREE.TorusGeometry(0.108, 0.004, 6, 32)),
+              trackGeo(new THREE.TorusGeometry(0.108, 0.004, 12, 56)),
               klightLipAccentMat,
             );
             spkTeethRing.rotation.y = Math.PI / 2;
@@ -1946,7 +2034,7 @@ export function buildMotorcycleRig(
         rearWheelGroupGltf.position.set(0, REAR_AXLE_Y, REAR_AXLE_Z);
 
         modelWrapper.add(bodyGroup);
-        modelWrapper.add(frontWheelGroupGltf);
+        klightSteerAccessories.add(frontWheelGroupGltf);
         modelWrapper.add(rearWheelGroupGltf);
         gltfFrontWheelPivot = frontWheelGroupGltf;
         gltfRearWheelPivot = rearWheelGroupGltf;
@@ -1957,12 +2045,10 @@ export function buildMotorcycleRig(
         for (const child of proceduralMeshes) {
           child.visible = false;
         }
-      },
-      undefined,
-      (err) => {
+      })
+      .catch((err) => {
         console.warn(`Could not load GLTF model ${spec.gltfModelUrl}, keeping procedural rig:`, err);
-      },
-    );
+      });
   }
 
   // Authentic slanted 7-segment LCD digit helper for the Keeway K-Light speedometer
@@ -2221,6 +2307,20 @@ export function buildMotorcycleRig(
       ctx.fill();
     }
 
+    if (currentHeadlightMode !== 'off') {
+      const hX = 224;
+      const hY = 408;
+      const isHigh = currentHeadlightMode === 'high';
+      const hHalo = ctx.createRadialGradient(hX, hY, 2, hX, hY, 22);
+      hHalo.addColorStop(0.0, isHigh ? 'rgba(215, 242, 255, 1.0)' : 'rgba(255, 240, 195, 1.0)');
+      hHalo.addColorStop(0.45, isHigh ? 'rgba(56, 189, 248, 0.85)' : 'rgba(245, 188, 66, 0.72)');
+      hHalo.addColorStop(1.0, 'rgba(0, 120, 255, 0.0)');
+      ctx.fillStyle = hHalo;
+      ctx.beginPath();
+      ctx.arc(hX, hY, 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Turn signal indicator arrows (Clignotants) flanking the lower crescent
     const leftArrowLit =
       state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
@@ -2266,6 +2366,7 @@ export function buildMotorcycleRig(
   let lastKlightGear = '';
   let lastKlightOdo = '';
   let lastKlightBlinkKey = '';
+  let currentHeadlightMode: HeadlightMode = 'off';
 
   const drawTft = (state: MotorcyclePhysicsState) => {
     tftCtx.fillStyle = '#090d14';
@@ -2337,10 +2438,7 @@ export function buildMotorcycleRig(
     const rim = new THREE.Color(custom.rimColor);
     for (const pm of paintMaterials) {
       pm.color.copy(primary);
-      pm.metalness = custom.finish === 'metallic' ? 0.68 : custom.finish === 'gloss' ? 0.2 : 0.14;
-      pm.roughness = custom.finish === 'matte' ? 0.64 : 0.17;
-      pm.clearcoat = custom.finish === 'matte' ? 0.08 : 1.0;
-      pm.needsUpdate = true;
+      applyFinishToClearCoat(pm, custom.finish);
     }
     for (const rm of rimMaterials) {
       rm.color.copy(rim);
@@ -2348,7 +2446,15 @@ export function buildMotorcycleRig(
     }
   };
 
-  const updateFromPhysics = (state: MotorcyclePhysicsState, isNightOrTunnel: boolean) => {
+  const updateFromPhysics = (
+    state: MotorcyclePhysicsState,
+    isNightOrTunnel: boolean,
+    headlightMode: HeadlightMode = 'off',
+    nightFactor?: number,
+  ) => {
+    currentHeadlightMode = headlightMode;
+    const darkAmt = nightFactor ?? (isNightOrTunnel ? 1 : 0);
+
     root.position.set(state.x, state.y, state.z);
     root.rotation.set(0, state.heading, 0);
 
@@ -2357,8 +2463,11 @@ export function buildMotorcycleRig(
     chassisGroup.position.y = rideHeightOffset;
     chassisGroup.rotation.set(state.pitch, 0, state.leanAngle);
 
-    // Steering & front fork compression
+    // Steering & front fork compression (both procedural AND K-Light real handlebars/forks/headlight/front wheel!)
     steeringGroup.rotation.y = state.steerAngle;
+    if (gltfSteeringPivot) {
+      gltfSteeringPivot.rotation.y = state.steerAngle;
+    }
     forkAssembly.position.y = state.suspensionFront * spec.suspensionTravel * 0.45;
 
     // Rear swingarm articulation
@@ -2374,15 +2483,20 @@ export function buildMotorcycleRig(
       gltfRearWheelPivot.rotation.x = state.wheelSpinRad * (0.32 / 0.296);
     }
 
-    // Brake light glow ("Feu de stop": bright red when braking, subtle running tail lamp when riding)
+    // Brake light glow ("Feu de stop": bright red when braking, brighter tail lamp when headlights on)
     const isBraking = state.brakeApplied > 0.05;
-    const stopEmissive = isBraking ? 3.8 : 0.72;
+    const tailOn = headlightMode !== 'off' || darkAmt > 0.3;
+    const stopEmissive = isBraking ? 4.4 : tailOn ? 1.75 : 0.72;
     brakeLightMat.emissiveIntensity = stopEmissive;
     for (let i = 0; i < klightStopMats.length; i += 1) {
       klightStopMats[i].emissiveIntensity = stopEmissive;
     }
-    brakeHaloMat.opacity = isBraking ? Math.min(0.88, 0.42 + state.brakeApplied * 0.45) : 0.08;
-    brakePointLight.intensity = isBraking ? 2.6 * state.brakeApplied : 0.15;
+    brakeHaloMat.opacity = isBraking
+      ? Math.min(0.92, 0.46 + state.brakeApplied * 0.46)
+      : tailOn
+        ? 0.28
+        : 0.08;
+    brakePointLight.intensity = isBraking ? 4.0 * state.brakeApplied : tailOn ? 0.9 : 0.15;
 
     // Left / Right / Hazard Clignotants (Amber Turn Signals)
     const leftBlinkOn =
@@ -2400,20 +2514,23 @@ export function buildMotorcycleRig(
     }
     rightBlinkerHaloMat.opacity = rightBlinkOn ? 0.74 : 0.0;
 
-    // Motorcycle headlight kept turned off (clean dusk silhouette, no white beam cone)
-    headlightMat.emissiveIntensity = isNightOrTunnel ? 0.6 : 0;
-    headlightSpot.intensity = 0;
-    beamMat.opacity = 0;
-    headlightBeamMesh.visible = false;
+    // Bike-specific Headlight (3200K warm halogen emitted directly from real klight.glb round glass)
+    lampRig.update(headlightMode, darkAmt, state.isInTunnel);
+    const hlEmissive =
+      headlightMode === 'high' ? 4.4 : headlightMode === 'low' ? 2.8 : 0.0;
+    headlightMat.emissiveIntensity = hlEmissive;
+    for (let i = 0; i < klightHeadlightMats.length; i += 1) {
+      klightHeadlightMats[i].emissiveIntensity = hlEmissive;
+    }
 
-    // Update live dashboard gauges immediately whenever speed/RPM/gear/blinker changes (never skipping digits)
+    // Update live dashboard gauges immediately whenever speed/RPM/gear/blinker/light changes
     tftTimer += 1;
     if (klightLcdCtx) {
       const kSpeed = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
       const kBars = Math.round(Math.min(1, Math.max(0, state.rpm / spec.maxRpm)) * 24);
       const kGear = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : String(state.gear);
       const kOdo = (2695.0 + state.distanceTraveledKm).toFixed(1);
-      const kBlink = `${leftBlinkOn ? 1 : 0}${rightBlinkOn ? 1 : 0}`;
+      const kBlink = `${leftBlinkOn ? 1 : 0}${rightBlinkOn ? 1 : 0}${headlightMode}`;
       if (
         tftTimer === 1 ||
         kSpeed !== lastKlightSpeed ||
@@ -2461,17 +2578,12 @@ export function buildMotorcycleRig(
             node.geometry?.dispose();
             const mats = Array.isArray(node.material) ? node.material : [node.material];
             for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) {
-                m.map?.dispose();
-                m.metalnessMap?.dispose();
-                m.roughnessMap?.dispose();
-                m.normalMap?.dispose();
-              }
               m.dispose();
             }
           }
         });
       }
+      lampRig.dispose();
       signalGlowTex.dispose();
       klightFuelCapTex?.dispose();
       klightMasterCylTex?.dispose();
@@ -2481,6 +2593,7 @@ export function buildMotorcycleRig(
       klightStopMats.forEach((m) => m.dispose());
       klightLeftBlinkMats.forEach((m) => m.dispose());
       klightRightBlinkMats.forEach((m) => m.dispose());
+      klightHeadlightMats.forEach((m) => m.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

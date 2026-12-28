@@ -10,7 +10,9 @@ import type {
   WeatherType,
   WorldPOI,
 } from './config/types';
+import { getMotorcycleById } from './config/motorcycles';
 import type { GameEngine } from './game/engine/GameEngine';
+import { preloadGameModels } from './game/motorcycle/glbLoader';
 import { useFullscreen } from './hooks/useFullscreen';
 import { useGyroSteering } from './hooks/useGyroSteering';
 import { BookReaderModal } from './ui/book/BookReaderModal';
@@ -19,7 +21,7 @@ import { MinimapHUD } from './ui/hud/MinimapHUD';
 import { MobileControls } from './ui/hud/MobileControls';
 import { TachometerHUD } from './ui/hud/TachometerHUD';
 import { TopOverlayHUD } from './ui/hud/TopOverlayHUD';
-import { PauseMenu } from './ui/menus/PauseMenu';
+import { PauseMenu, type PauseTab } from './ui/menus/PauseMenu';
 import {
   loadCustomization,
   loadOdometerKm,
@@ -55,6 +57,7 @@ const INITIAL_TELEMETRY: TelemetryData = {
   cameraMode: 'third_person',
   turnSignal: 'off',
   turnSignalLit: false,
+  headlightMode: 'off',
   fps: 60,
 };
 
@@ -77,6 +80,8 @@ export default function App() {
   const [notification, setNotification] = useState<string | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [showFullscreenGuide, setShowFullscreenGuide] = useState(false);
+  const [pauseTab, setPauseTab] = useState<PauseTab>('settings');
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   const {
     isFullscreen,
@@ -96,6 +101,47 @@ export default function App() {
     const touch =
       'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768;
     setIsTouchDevice(touch);
+  }, []);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'm' && e.key !== 'M') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (gameMode === 'riding') {
+        setPauseTab('map');
+        engineRef.current?.setGameMode('paused');
+      } else if (gameMode === 'paused') {
+        if (pauseTab === 'map') {
+          engineRef.current?.setGameMode('riding');
+        } else {
+          setPauseTab('map');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameMode, pauseTab]);
+
+  useEffect(() => {
+    const activeBike = getMotorcycleById(customization.bikeId);
+    preloadGameModels(activeBike.gltfModelUrl);
+    // Only kick off initial priority + background preload once on entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const showNotification = useCallback((message: string) => {
@@ -234,6 +280,10 @@ export default function App() {
     engineRef.current?.toggleTurnSignal(target);
   }, []);
 
+  const handleToggleHeadlight = useCallback(() => {
+    engineRef.current?.cycleHeadlightMode();
+  }, []);
+
   const handleFastTravel = useCallback((poi: WorldPOI) => {
     engineRef.current?.fastTravelToPoi(poi);
   }, []);
@@ -274,6 +324,22 @@ export default function App() {
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#070b12]">
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       {/* Isolated Full-Viewport 3D Mediterranean Engine */}
       <GameViewport
         initialSettings={settings}
@@ -299,13 +365,20 @@ export default function App() {
         />
       )}
 
-      {/* Clean Top Screen (ONLY 3-line menu button while riding) + POI Prompt */}
+      {/* Clean Top Screen (ONLY compact Map & Menu buttons while riding) + POI Prompt */}
       {(gameMode === 'riding' || gameMode === 'vista') && (
         <TopOverlayHUD
           telemetry={telemetry}
           gameMode={gameMode}
           notification={notification}
-          onOpenPause={() => engineRef.current?.setGameMode('paused')}
+          onOpenPause={() => {
+            setPauseTab('settings');
+            engineRef.current?.setGameMode('paused');
+          }}
+          onOpenMap={() => {
+            setPauseTab('map');
+            engineRef.current?.setGameMode('paused');
+          }}
           onInteract={() => engineRef.current?.handleInteract()}
         />
       )}
@@ -336,6 +409,7 @@ export default function App() {
               telemetry={telemetry}
               useMetric={settings.useMetric}
               onToggleTurnSignal={handleToggleTurnSignal}
+              onToggleHeadlight={handleToggleHeadlight}
             />
           </div>
         </>
@@ -369,6 +443,7 @@ export default function App() {
           pois={engineRef.current?.roadNetwork.pois ?? []}
           telemetry={telemetry}
           settings={settings}
+          initialTab={pauseTab}
           isFullscreen={isFullscreen}
           isStandalone={isStandalone}
           isInstallable={isInstallable}

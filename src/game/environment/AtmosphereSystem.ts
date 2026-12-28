@@ -6,24 +6,25 @@ import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 const _dayZenith = new THREE.Color(0x134da6);
 const _goldenZenith = new THREE.Color(0x21447d);
 const _sunsetZenith = new THREE.Color(0x1d3448); // Deep smoky Mediterranean steel-blue zenith
-const _nightZenith = new THREE.Color(0x040916);
+const _nightZenith = new THREE.Color(0x000103);
 
 const _dayMidSky = new THREE.Color(0x4c90d8);
 const _sunsetMidSky = new THREE.Color(0x3a5f78); // Cool cerulean-slate twilight sky gaps between fire clouds
-const _nightMidSky = new THREE.Color(0x0b152a);
+const _nightMidSky = new THREE.Color(0x010207);
 
 const _dayHorizon = new THREE.Color(0xa6d2f0);
 const _goldenHorizon = new THREE.Color(0xf79b52);
 const _sunsetHorizon = new THREE.Color(0xd64818); // Deep fiery scarlet-tangerine sunset horizon
-const _nightHorizon = new THREE.Color(0x0f1a30);
+const _nightHorizon = new THREE.Color(0x02040a);
 
 const _stormColor = new THREE.Color();
 const _sunWarm = new THREE.Color(0xff9642);
 const _sunSunset = new THREE.Color(0xff5e1a); // Blazing molten sunset fire
 const _sunsetFog = new THREE.Color(0x382830); // Crisp dark twilight bronze-plum horizon fog (no milky haze!)
-const _moonBlue = new THREE.Color(0x7ca8e0);
+const _moonBlue = new THREE.Color(0x5d82b5);
 const _groundDay = new THREE.Color(0x745d42);
 const _groundSunset = new THREE.Color(0x1f191c); // Moody dark dusk silhouettes on ground & buildings
+const _groundNight = new THREE.Color(0x010102);
 const _camForward = new THREE.Vector3();
 
 export class AtmosphereSystem {
@@ -41,6 +42,7 @@ export class AtmosphereSystem {
 
   public sunElevation = 0.35;
   public nightFactor = 0;
+  public skyNightFactor = 0;
   public sunsetFactor = 0;
 
   private readonly skyMaterial: THREE.ShaderMaterial;
@@ -75,7 +77,7 @@ export class AtmosphereSystem {
     scene.add(this.hemiLight);
 
     // Photo-real Atmospheric Sky Dome: Rayleigh + Mie Scattering, Sweeping Wind-Streaked Sunset Ribbons, Fire-Underlit Stratocumulus & Stars
-    this.skyGeo = new THREE.SphereGeometry(1750, 40, 28);
+    this.skyGeo = new THREE.SphereGeometry(1750, 64, 40);
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -375,6 +377,7 @@ export class AtmosphereSystem {
     const dayFactor = smoothstep(-0.08, 0.28, elev);
     const goldenFactor = clamp(1 - Math.abs(elev - 0.16) / 0.24, 0, 1);
     const skyNightFactor = 1 - smoothstep(-0.14, 0.005, elev);
+    this.skyNightFactor = skyNightFactor;
     const sunsetWeatherScale = weather === 'clear' ? 1.0 : weather === 'overcast' ? 0.55 : 0.22;
     // Peaks right as the sun kisses the Mediterranean sea horizon (~17:53, elev ≈ 0.032)
     const sunsetFactor =
@@ -434,22 +437,26 @@ export class AtmosphereSystem {
     this.sunLight.target.position.set(focusX, focusY, focusZ);
     this.sunLight.target.updateMatrixWorld();
 
-    // Moody dusk contrast: grazing fiery orange rim-light without washing out silhouettes (like Photo 1 & 2)
+    // Moody dusk contrast & real-life pitch-dark night (only faint moonlight when sun is down)
     this.sunLight.color.copy(this.cSun);
-    const baseSunInt = lerp(0.45, 3.1, dayFactor) * overcastDim * (1 + goldenFactor * 0.16);
+    const baseSunInt = lerp(0.035, 3.1, dayFactor) * overcastDim * (1 + goldenFactor * 0.16);
     this.sunLight.intensity = lerp(baseSunInt, 1.45 * overcastDim, sunsetFactor * 0.88);
 
-    // Hemisphere fill: cool steel-blue dusk sky + deep dark shadow ground so buildings & bike have dramatic sunset silhouette
+    // Hemisphere fill: collapses to near-black at night so unlit roads/hills go truly dark
     this.cGroundHemi
-      .setHex(0x1a202b)
+      .copy(_groundNight)
       .lerp(_groundDay, dayFactor)
       .lerp(_groundSunset, sunsetFactor * 0.92);
     this.hemiLight.color.copy(this.cHorizon).lerp(this.cMidSky, sunsetFactor * 0.78);
     this.hemiLight.groundColor.copy(this.cGroundHemi);
-    const baseHemiInt = lerp(0.32, 0.96, dayFactor) * lerp(0.8, 1.0, overcastDim);
+    const baseHemiInt = lerp(0.024, 0.96, dayFactor) * lerp(0.8, 1.0, overcastDim);
     this.hemiLight.intensity = lerp(baseHemiInt, 0.46 * overcastDim, sunsetFactor * 0.85);
 
-    // Crisp dark twilight fog during sunset (eliminates milky orange haze so sea horizon & buildings stay razor sharp!)
+    // Dim studio RoomEnvironment PMREM almost completely at night so unlit materials stay genuinely pitch-dark
+    const dayEnvInt = lerp(0.028, 1.0, dayFactor) * lerp(0.75, 1.0, overcastDim);
+    scene.environmentIntensity = lerp(dayEnvInt, 0.52 * overcastDim, sunsetFactor * 0.72);
+
+    // Crisp dark twilight fog during sunset & ink-black horizon fog at night
     this.cFog.copy(this.cHorizon).lerp(_sunsetFog, sunsetFactor * 0.92);
     this.fog.color.copy(this.cFog);
     scene.background = this.cFog;
@@ -458,7 +465,7 @@ export class AtmosphereSystem {
         ? 0.0028
         : weather === 'overcast'
           ? 0.0018
-          : lerp(0.00095, 0.00055, sunsetFactor);
+          : lerp(lerp(0.0016, 0.00095, dayFactor), 0.00055, sunsetFactor);
     this.fog.density = baseFog * preset.fogDensityScale;
 
     // Update Solar Corona & Wide Horizon Anamorphic Flare (flattened & molten at sunset like Photo 1)

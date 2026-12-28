@@ -8,6 +8,7 @@ import type {
   ControlInput,
   GameMode,
   GameSettings,
+  HeadlightMode,
   TelemetryData,
   WorldPOI,
 } from '../../config/types';
@@ -15,13 +16,15 @@ import { createProceduralTextures, type ProceduralTexturePack } from '../../util
 import { AudioEngine } from '../audio/AudioEngine';
 import { CameraController } from '../camera/CameraController';
 import { AtmosphereSystem } from '../environment/AtmosphereSystem';
+import { VolumetricFogSystem } from '../environment/VolumetricFogSystem';
 import { WeatherSystem } from '../environment/WeatherSystem';
 import { buildMotorcycleRig, type BuiltMotorcycleRig } from '../motorcycle/MotorcycleBuilder';
+import { LAMP_SPECS, type LampProfileId } from '../motorcycle/lampOptics';
 import { buildRiderRig, type BuiltRiderRig } from '../motorcycle/RiderBuilder';
 import { MotorcycleController } from '../physics/MotorcycleController';
 import { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
 import { RoadNetwork } from '../world/RoadNetwork';
-import { TerrainSystem } from '../world/TerrainSystem';
+import { SEA_LEVEL, TerrainSystem } from '../world/TerrainSystem';
 import { WorldObjects } from '../world/WorldObjects';
 import { InputManager } from './InputManager';
 
@@ -61,6 +64,7 @@ export class GameEngine {
   private readonly terrain: TerrainSystem;
   private readonly worldObjects: WorldObjects;
   private readonly atmosphere: AtmosphereSystem;
+  private readonly volumetricFog: VolumetricFogSystem;
   private readonly weatherSystem: WeatherSystem;
   private readonly rapier: RapierPhysicsWorld;
   private readonly controller: MotorcycleController;
@@ -71,6 +75,28 @@ export class GameEngine {
   private readonly mirrorCamLook = new THREE.Vector3();
   private readonly mirrorCamUp = new THREE.Vector3();
   private mirrorFrameCounter = 0;
+
+  private readonly oceanReflTarget: THREE.WebGLRenderTarget;
+  private readonly oceanReflCamera: THREE.PerspectiveCamera;
+  private readonly oceanReflMatrix = new THREE.Matrix4();
+  private readonly oceanClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05);
+
+  private readonly roadReflTarget: THREE.WebGLRenderTarget;
+  private readonly roadReflCamera: THREE.PerspectiveCamera;
+  private readonly roadReflMatrix = new THREE.Matrix4();
+  private readonly roadClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  private readonly reflBiasMatrix = new THREE.Matrix4().set(
+    0.5, 0.0, 0.0, 0.5,
+    0.0, 0.5, 0.0, 0.5,
+    0.0, 0.0, 0.5, 0.5,
+    0.0, 0.0, 0.0, 1.0,
+  );
+  private readonly reflCamPos = new THREE.Vector3();
+  private readonly reflCamDir = new THREE.Vector3();
+  private readonly reflLookTarget = new THREE.Vector3();
+  private readonly reflViewProj = new THREE.Matrix4();
+  private reflFrameCounter = 0;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -95,6 +121,8 @@ export class GameEngine {
   private fpsAccum = 0;
   private currentFps = 60;
   private currentZoneMemo = '';
+  private headlightMode: HeadlightMode = 'off';
+  private nightLightHintShown = false;
 
   constructor(
     container: HTMLElement,
@@ -165,6 +193,7 @@ export class GameEngine {
 
     // 6. Atmosphere (GTA-Style Day/Night Sky Dome, Sun Flare & Lighting) & Weather
     this.atmosphere = new AtmosphereSystem(this.scene, this.textures, this.isSoftwareGl);
+    this.volumetricFog = new VolumetricFogSystem(this.scene);
     this.weatherSystem = new WeatherSystem(this.scene);
 
     // 7. Motorcycle Physics Controller + Composite 3D Bike & Rider Rigs
@@ -190,12 +219,24 @@ export class GameEngine {
     this.mirrorRenderTarget.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorCamera = new THREE.PerspectiveCamera(62, 1, 0.35, 420);
     this.bikeRig.setMirrorTexture(this.mirrorRenderTarget.texture);
+
+    const reflRes = this.isSoftwareGl ? 256 : 512;
+    const reflOpts: THREE.RenderTargetOptions = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+    };
+    this.oceanReflTarget = new THREE.WebGLRenderTarget(reflRes, reflRes, reflOpts);
+    this.oceanReflCamera = new THREE.PerspectiveCamera(58, aspect, 0.12, 2200);
+    this.roadReflTarget = new THREE.WebGLRenderTarget(reflRes, reflRes, reflOpts);
+    this.roadReflCamera = new THREE.PerspectiveCamera(58, aspect, 0.12, 2200);
     this.bikeRig.setSpeedUnit(this.settings.useMetric);
     this.riderRig = buildRiderRig(bikeSpec.category);
     this.riderRig.setFirstPerson(this.cameraController.mode === 'first_person');
     this.bikeRig.chassisGroup.add(this.riderRig.root);
     this.scene.add(this.bikeRig.root);
-    this.bikeRig.updateFromPhysics(this.controller.state, false);
+    this.bikeRig.updateFromPhysics(this.controller.state, false, this.headlightMode, 0);
 
     // 8. Audio & Input Systems
     this.audioEngine = new AudioEngine();
@@ -248,6 +289,11 @@ export class GameEngine {
       onToggleHazardSignal: () => {
         if (this.gameMode === 'riding') {
           this.toggleTurnSignal('hazard');
+        }
+      },
+      onToggleHeadlight: () => {
+        if (this.gameMode === 'riding') {
+          this.cycleHeadlightMode();
         }
       },
     });
@@ -322,6 +368,32 @@ export class GameEngine {
     this.controller.toggleTurnSignal(target);
   }
 
+  public cycleHeadlightMode(): HeadlightMode {
+    this.audioEngine.unlock();
+    this.headlightMode =
+      this.headlightMode === 'off'
+        ? 'low'
+        : this.headlightMode === 'low'
+          ? 'high'
+          : 'off';
+    const spec = this.controller.spec;
+    const profileId: LampProfileId =
+      spec.id in LAMP_SPECS
+        ? (spec.id as LampProfileId)
+        : spec.category === 'cruiser'
+          ? 'cafe_racer'
+          : spec.category;
+    const lampLabel = LAMP_SPECS[profileId].label;
+    if (this.headlightMode === 'off') {
+      this.callbacks.onNotification(`${spec.name} · Lights Off`);
+    } else if (this.headlightMode === 'low') {
+      this.callbacks.onNotification(`${spec.name} · Low Beam (${lampLabel})`);
+    } else {
+      this.callbacks.onNotification(`${spec.name} · High Beam (${lampLabel})`);
+    }
+    return this.headlightMode;
+  }
+
   public applySettings(next: GameSettings): void {
     const prevPreset = this.settings.graphicsPreset;
     this.settings = { ...next, audio: { ...next.audio } };
@@ -364,7 +436,12 @@ export class GameEngine {
         this.gameMode === 'riding' && this.cameraController.mode === 'first_person',
       );
       this.scene.add(this.bikeRig.root);
-      this.bikeRig.updateFromPhysics(this.controller.state, false);
+      this.bikeRig.updateFromPhysics(
+        this.controller.state,
+        this.atmosphere.skyNightFactor > 0.25 || this.controller.state.isInTunnel,
+        this.headlightMode,
+        this.atmosphere.skyNightFactor,
+      );
     } else {
       this.bikeRig.applyCustomization(custom);
     }
@@ -622,6 +699,7 @@ export class GameEngine {
       fogDensity: this.atmosphere.fog.density,
     });
     this.worldObjects.setNightFactor(this.atmosphere.nightFactor);
+    this.renderer.toneMappingExposure = 1.12 - this.atmosphere.skyNightFactor * 0.28;
 
     this.weatherSystem.update(
       dt,
@@ -635,8 +713,21 @@ export class GameEngine {
     );
     this.terrain.setRoadWetness(this.weatherSystem.wetness);
 
-    // Update 3D Motorcycle & Rider meshes (motorcycle headlight turned off)
-    this.bikeRig.updateFromPhysics(s, false);
+    // Update 3D Motorcycle & Rider meshes with bike-specific headlights & night calibration
+    const darkFactor = Math.max(this.atmosphere.skyNightFactor, s.isInTunnel ? 0.92 : 0);
+    const isNightOrTunnel = darkFactor > 0.25 || s.isInTunnel;
+    if (
+      this.gameMode === 'riding' &&
+      !this.nightLightHintShown &&
+      this.headlightMode === 'off' &&
+      darkFactor > 0.65
+    ) {
+      this.nightLightHintShown = true;
+      this.callbacks.onNotification('Nightfall — Press L or tap the light icon for headlights');
+    } else if (darkFactor < 0.25) {
+      this.nightLightHintShown = false;
+    }
+    this.bikeRig.updateFromPhysics(s, isNightOrTunnel, this.headlightMode, darkFactor);
     this.riderRig.updateFromPhysics(s);
     this.bikeRig.root.updateMatrixWorld(true);
 
@@ -661,7 +752,27 @@ export class GameEngine {
       this.gameMode === 'paused' || this.gameMode === 'title' || this.gameMode === 'book',
     );
 
-    // Update live rear-view mirror reflection pass without re-rendering shadow maps
+    this.volumetricFog.update({
+      elapsedTime: this.elapsedTime,
+      weather: this.settings.weather,
+      sunDir: this.atmosphere.sunDir,
+      sunColor: this.atmosphere.cSun,
+      fogColor: this.atmosphere.cFog,
+      sunElevation: this.atmosphere.sunElevation,
+      sunsetFactor: this.atmosphere.sunsetFactor,
+      nightFactor: this.atmosphere.nightFactor,
+      isInTunnel: s.isInTunnel,
+      fogDensityScale: preset.fogDensityScale,
+      camera: this.camera,
+      focusX: s.x,
+      focusZ: s.z,
+      speedMs: s.speedMs,
+      isRiding: this.gameMode === 'riding',
+    });
+
+    // Update live rear-view mirror & planar reflection passes without re-rendering shadow maps
+    this.renderer.shadowMap.needsUpdate = false;
+    this.volumetricFog.setOverlayVisible(false);
     this.mirrorFrameCounter += 1;
     const mirrorStride = this.isSoftwareGl
       ? 6
@@ -675,7 +786,15 @@ export class GameEngine {
       this.renderRearViewMirrors();
     }
 
-    // Update shadow map strictly once for the main scene render (not for mirrors!)
+    this.reflFrameCounter += 1;
+    const reflStride = this.isSoftwareGl ? 2 : 1;
+    if (this.reflFrameCounter === 1 || this.reflFrameCounter % reflStride === 0) {
+      this.renderPlanarReflections(s.y);
+    }
+
+    // Update shadow map strictly once for the main scene render (not for mirrors/reflections!)
+    this.volumetricFog.setOverlayVisible(true);
+    this.renderer.setRenderTarget(null);
     this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
     this.renderer.render(this.scene, this.camera);
 
@@ -716,6 +835,7 @@ export class GameEngine {
         cameraMode: this.cameraController.mode,
         turnSignal: s.turnSignal,
         turnSignalLit: s.turnSignalLit,
+        headlightMode: this.headlightMode,
         fps: this.currentFps,
       });
     }
@@ -742,6 +862,115 @@ export class GameEngine {
     this.bikeRig.root.visible = prevBikeVisible;
   }
 
+  private renderPlanarReflections(roadY: number): void {
+    this.camera.updateMatrixWorld();
+    this.camera.getWorldPosition(this.reflCamPos);
+    this.camera.getWorldDirection(this.reflCamDir);
+
+    const prevClippingPlanes = this.renderer.clippingPlanes;
+    const prevLocalClipping = this.renderer.localClippingEnabled;
+    const prevTarget = this.renderer.getRenderTarget();
+
+    // 1. Ocean planar reflection (mirror plane y = SEA_LEVEL)
+    const seaMesh = this.terrain.seaMesh;
+    if (seaMesh && this.reflCamPos.y > SEA_LEVEL + 0.15) {
+      const planeY = SEA_LEVEL;
+      this.oceanReflCamera.fov = this.camera.fov;
+      this.oceanReflCamera.aspect = this.camera.aspect;
+      this.oceanReflCamera.near = this.camera.near;
+      this.oceanReflCamera.far = this.camera.far;
+      this.oceanReflCamera.position.set(
+        this.reflCamPos.x,
+        2 * planeY - this.reflCamPos.y,
+        this.reflCamPos.z,
+      );
+      this.reflLookTarget.set(
+        this.reflCamPos.x + this.reflCamDir.x * 100,
+        2 * planeY - (this.reflCamPos.y + this.reflCamDir.y * 100),
+        this.reflCamPos.z + this.reflCamDir.z * 100,
+      );
+      this.oceanReflCamera.up.set(0, 1, 0);
+      this.oceanReflCamera.lookAt(this.reflLookTarget);
+      this.oceanReflCamera.updateMatrixWorld();
+      this.oceanReflCamera.updateProjectionMatrix();
+
+      this.reflViewProj.multiplyMatrices(
+        this.oceanReflCamera.projectionMatrix,
+        this.oceanReflCamera.matrixWorldInverse,
+      );
+      this.oceanReflMatrix.multiplyMatrices(this.reflBiasMatrix, this.reflViewProj);
+
+      this.oceanClipPlane.constant = -planeY + 0.05;
+      this.renderer.clippingPlanes = [this.oceanClipPlane];
+      this.renderer.localClippingEnabled = true;
+
+      const prevSeaVisible = seaMesh.visible;
+      seaMesh.visible = false;
+      this.renderer.setRenderTarget(this.oceanReflTarget);
+      this.renderer.render(this.scene, this.oceanReflCamera);
+      seaMesh.visible = prevSeaVisible;
+
+      this.terrain.setOceanPlanarReflection(this.oceanReflTarget.texture, this.oceanReflMatrix);
+    } else {
+      this.terrain.setOceanPlanarReflection(null, null);
+    }
+
+    // 2. Wet-road planar reflection (active only when asphalt is wet)
+    const roadMeshes = this.terrain.roadMeshes;
+    if (
+      this.weatherSystem.wetness > 0.03 &&
+      roadMeshes.length > 0 &&
+      this.reflCamPos.y > roadY + 0.2
+    ) {
+      const planeY = roadY + 0.08;
+      this.roadReflCamera.fov = this.camera.fov;
+      this.roadReflCamera.aspect = this.camera.aspect;
+      this.roadReflCamera.near = this.camera.near;
+      this.roadReflCamera.far = this.camera.far;
+      this.roadReflCamera.position.set(
+        this.reflCamPos.x,
+        2 * planeY - this.reflCamPos.y,
+        this.reflCamPos.z,
+      );
+      this.reflLookTarget.set(
+        this.reflCamPos.x + this.reflCamDir.x * 100,
+        2 * planeY - (this.reflCamPos.y + this.reflCamDir.y * 100),
+        this.reflCamPos.z + this.reflCamDir.z * 100,
+      );
+      this.roadReflCamera.up.set(0, 1, 0);
+      this.roadReflCamera.lookAt(this.reflLookTarget);
+      this.roadReflCamera.updateMatrixWorld();
+      this.roadReflCamera.updateProjectionMatrix();
+
+      this.reflViewProj.multiplyMatrices(
+        this.roadReflCamera.projectionMatrix,
+        this.roadReflCamera.matrixWorldInverse,
+      );
+      this.roadReflMatrix.multiplyMatrices(this.reflBiasMatrix, this.reflViewProj);
+
+      this.roadClipPlane.constant = -(roadY - 0.1);
+      this.renderer.clippingPlanes = [this.roadClipPlane];
+      this.renderer.localClippingEnabled = true;
+
+      for (let i = 0; i < roadMeshes.length; i += 1) {
+        roadMeshes[i].visible = false;
+      }
+      this.renderer.setRenderTarget(this.roadReflTarget);
+      this.renderer.render(this.scene, this.roadReflCamera);
+      for (let i = 0; i < roadMeshes.length; i += 1) {
+        roadMeshes[i].visible = true;
+      }
+
+      this.terrain.setRoadPlanarReflection(this.roadReflTarget.texture, this.roadReflMatrix);
+    } else {
+      this.terrain.setRoadPlanarReflection(null, null);
+    }
+
+    this.renderer.clippingPlanes = prevClippingPlanes;
+    this.renderer.localClippingEnabled = prevLocalClipping;
+    this.renderer.setRenderTarget(prevTarget);
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -764,10 +993,13 @@ export class GameEngine {
     this.riderRig.dispose();
     this.worldObjects.dispose();
     this.terrain.dispose();
+    this.volumetricFog.dispose();
     this.atmosphere.dispose();
     this.weatherSystem.dispose();
     this.textures.dispose();
     this.mirrorRenderTarget.dispose();
+    this.oceanReflTarget.dispose();
+    this.roadReflTarget.dispose();
     this.envRenderTarget.dispose();
     this.renderer.dispose();
 

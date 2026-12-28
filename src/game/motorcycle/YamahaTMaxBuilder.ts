@@ -1,64 +1,18 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { BikeCustomization, MotorcycleSpec } from '../../config/types';
+import type { BikeCustomization, HeadlightMode, MotorcycleSpec } from '../../config/types';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { BuiltMotorcycleRig } from './MotorcycleBuilder';
-
-let cachedTMaxTemplatePromise: Promise<THREE.Group> | null = null;
-
-function loadTMaxTemplate(url: string): Promise<THREE.Group> {
-  if (!cachedTMaxTemplatePromise) {
-    cachedTMaxTemplatePromise = new Promise<THREE.Group>((resolve, reject) => {
-      const loader = new GLTFLoader();
-      loader.load(
-        url,
-        (gltf) => resolve(gltf.scene),
-        undefined,
-        (err) => {
-          cachedTMaxTemplatePromise = null;
-          reject(err);
-        },
-      );
-    });
-  }
-  return cachedTMaxTemplatePromise;
-}
-
-/** Deep-clones a GLTF scene hierarchy with independent materials so live lights/mirrors/rims never bleed across instances. */
-function cloneGlbRig(src: THREE.Group): THREE.Group {
-  const cloned = src.clone(true);
-  const matCache = new Map<THREE.Material, THREE.Material>();
-  cloned.traverse((node) => {
-    if (node instanceof THREE.Mesh) {
-      if (Array.isArray(node.material)) {
-        node.material = node.material.map((m) => {
-          const existing = matCache.get(m);
-          if (existing) return existing;
-          const copy = m.clone();
-          matCache.set(m, copy);
-          return copy;
-        });
-      } else if (node.material) {
-        const existing = matCache.get(node.material);
-        if (existing) {
-          node.material = existing;
-        } else {
-          const copy = node.material.clone();
-          matCache.set(node.material, copy);
-          node.material = copy;
-        }
-      }
-    }
-  });
-  return cloned;
-}
+import { applyFinishToClearCoat, cloneGlbScene, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
+import { buildMotorcycleLampRig } from './lampOptics';
+import { bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
 
 /**
  * Builds the Yamaha TMAX Turbo 530 super scooter rig using /models/tmax.glb.
- * Normalizes coordinate transforms, provides instant frame-0 preview geometry,
- * loads the full detailed GLB model with real PBR materials, spinning wheels,
- * digital scooter TFT dash, working LED headlight, stop lamp, and turn signals.
+ * Removes overlapping preview wheels once loaded, pitches both real tires flush onto y = 0.000m,
+ * splits all real tires, rims, spokes, brake discs, and rear drive pulley by connected component,
+ * and mounts the handlebars ("guidon"), grips, switches, forks, front fender, and front wheel
+ * together onto a unified steering pivot so both wheels and handlebars turn simultaneously.
  */
 export function buildYamahaTMax530(
   spec: MotorcycleSpec,
@@ -106,30 +60,33 @@ export function buildYamahaTMax530(
   const chassisGroup = new THREE.Group();
   root.add(chassisGroup);
 
-  // Axle centers for TMAX 530 scooter
-  const FRONT_AXLE_Y = 0.38;
-  const FRONT_AXLE_Z = 0.74;
-  const REAR_AXLE_Y = 0.36;
-  const REAR_AXLE_Z = -0.74;
+  // Exact measured steering head & wheel axle constants of tmax.glb (post-pitchFix, grounded at y = 0.000m)
+  const STEER_Z = 0.56;
+  let frontAxleY = 0.2881;
+  let frontAxleZ = 0.8180;
+  let rearAxleY = 0.3202;
+  let rearAxleZ = -0.7748;
+  let frontTireRadius = 0.288;
+  let rearTireRadius = 0.320;
 
+  // Unified steering pivot turning BOTH handlebars ("guidon") + forks + fender + front wheel together
   const steeringGroup = new THREE.Group();
-  steeringGroup.position.set(0, 0.92, 0.48);
+  steeringGroup.position.set(0, 0, STEER_Z);
   chassisGroup.add(steeringGroup);
 
   const frontWheelGroup = new THREE.Group();
-  frontWheelGroup.position.set(0, FRONT_AXLE_Y, FRONT_AXLE_Z);
-  frontWheelGroup.rotation.order = 'YXZ';
-  chassisGroup.add(frontWheelGroup);
+  frontWheelGroup.position.set(0, frontAxleY, frontAxleZ - STEER_Z);
+  steeringGroup.add(frontWheelGroup);
 
   const swingarmGroup = new THREE.Group();
-  swingarmGroup.position.set(0, REAR_AXLE_Y, -0.22);
+  swingarmGroup.position.set(0, rearAxleY, -0.22);
   chassisGroup.add(swingarmGroup);
 
   const rearWheelGroup = new THREE.Group();
-  rearWheelGroup.position.set(0, REAR_AXLE_Y, REAR_AXLE_Z);
+  rearWheelGroup.position.set(0, rearAxleY, rearAxleZ);
   chassisGroup.add(rearWheelGroup);
 
-  // --- Immediate Preview Silhouette ---
+  // --- Immediate Preview Silhouette (ALL preview meshes live inside placeholderGroup so ZERO remain after GLB load!) ---
   const placeholderGroup = new THREE.Group();
   placeholderGroup.name = 'TMaxPreviewPlaceholder';
   chassisGroup.add(placeholderGroup);
@@ -144,20 +101,24 @@ export function buildYamahaTMax530(
   );
   paintMaterials.push(previewPaintMat);
 
+  const previewTireMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.85 }));
+
   const bodyMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.65, 1.4)), previewPaintMat);
   bodyMesh.position.set(0, 0.62, 0);
   placeholderGroup.add(bodyMesh);
 
-  const fTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.28, 0.048, 16, 32)), trackMat(new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.85 })));
+  const fTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.24, 0.048, 20, 36)), previewTireMat);
   fTire.rotation.y = Math.PI / 2;
-  frontWheelGroup.add(fTire);
+  fTire.position.set(0, frontAxleY, frontAxleZ);
+  placeholderGroup.add(fTire);
 
-  const rTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.28, 0.055, 16, 32)), trackMat(new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.85 })));
+  const rTire = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.265, 0.055, 20, 36)), previewTireMat);
   rTire.rotation.y = Math.PI / 2;
-  rearWheelGroup.add(rTire);
+  rTire.position.set(0, rearAxleY, rearAxleZ);
+  placeholderGroup.add(rTire);
 
   // Lights & Signals
-  let brakeLightMat = trackMat(
+  const brakeLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x6b0d0d,
       emissive: 0xff1818,
@@ -165,7 +126,7 @@ export function buildYamahaTMax530(
       roughness: 0.15,
     }),
   );
-  let headlightMat = trackMat(
+  const headlightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x181c24,
       emissive: 0xdbeafe,
@@ -174,23 +135,7 @@ export function buildYamahaTMax530(
       roughness: 0.1,
     }),
   );
-  let leftBlinkerMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b2608,
-      emissive: 0xff9800,
-      emissiveIntensity: 0.0,
-      roughness: 0.18,
-    }),
-  );
-  let rightBlinkerMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b2608,
-      emissive: 0xff9800,
-      emissiveIntensity: 0.0,
-      roughness: 0.18,
-    }),
-  );
-  let mirrorGlassMat = trackMat(
+  const mirrorGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd9e8f5,
       emissive: 0xffffff,
@@ -225,46 +170,25 @@ export function buildYamahaTMax530(
       side: THREE.DoubleSide,
     }),
   );
-  const leftBlinkerHaloMat = trackMat(
+
+  const lampRig = buildMotorcycleLampRig('yamaha_tmax_530');
+  chassisGroup.add(lampRig.group);
+  const headlightSpot = lampRig.mainSpot;
+  const headlightTarget = lampRig.mainTarget;
+  const headlightBeamMesh = lampRig.primaryBeamMesh;
+  const frontGlassMats: THREE.MeshStandardMaterial[] = [];
+  const tmaxFrontLampOverlayMat = trackMat(
     new THREE.MeshBasicMaterial({
-      map: signalGlowTex,
-      color: 0xff9d00,
+      color: 0xedf4ff,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
-  const rightBlinkerHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: signalGlowTex,
-      color: 0xff9d00,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    }),
-  );
-
-  const headlightSpot = new THREE.SpotLight(0xfff5e0, 0, 78, Math.PI / 4.4, 0.48, 1.35);
-  headlightSpot.position.set(0, 0.82, 0.88);
-  headlightSpot.castShadow = false;
-  chassisGroup.add(headlightSpot);
-
-  const headlightTarget = new THREE.Object3D();
-  headlightTarget.position.set(0, 0.25, 22);
-  chassisGroup.add(headlightTarget);
-  headlightSpot.target = headlightTarget;
-
-  const beamGeo = trackGeo(new THREE.ConeGeometry(2.3, 16, 14, 1, true));
-  const beamMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: 0xfff3d4, transparent: true, opacity: 0, depthWrite: false }),
-  );
-  const headlightBeamMesh = new THREE.Mesh(beamGeo, beamMat);
-  headlightBeamMesh.visible = false;
-  chassisGroup.add(headlightBeamMesh);
 
   const brakePointLight = new THREE.PointLight(0xff1818, 0.16, 4.5, 2.0);
   brakePointLight.position.set(0, 0.88, -0.96);
@@ -276,7 +200,7 @@ export function buildYamahaTMax530(
   brakeHalo.rotation.y = Math.PI;
   chassisGroup.add(brakeHalo);
 
-  // --- TMAX TFT Dashboard ---
+  // --- TMAX TFT Dashboard (frame-mounted above nose fairing) ---
   const maxAniso = isSoftwareGl ? 2 : 8;
   const tftCanvas = document.createElement('canvas');
   tftCanvas.width = 512;
@@ -298,6 +222,7 @@ export function buildYamahaTMax530(
   chassisGroup.add(tftScreenMesh);
 
   let useMetricUnit = true;
+  let currentHeadlightMode: HeadlightMode = 'off';
 
   const drawTMaxCluster = (state: MotorcyclePhysicsState) => {
     const ctx = tftCtx;
@@ -342,22 +267,29 @@ export function buildYamahaTMax530(
     ctx.textAlign = 'center';
     ctx.fillText(gearLabel, 428, 160);
 
+    if (currentHeadlightMode !== 'off') {
+      ctx.fillStyle = currentHeadlightMode === 'high' ? '#38bdf8' : '#34d399';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(currentHeadlightMode === 'high' ? 'HIGH BEAM' : 'LOW BEAM', 428, 224);
+    }
+
     tftTex.needsUpdate = true;
   };
 
   let isDisposed = false;
 
   const modelUrl = spec.gltfModelUrl ?? '/models/tmax.glb';
-  loadTMaxTemplate(modelUrl)
+  loadGlbTemplate(modelUrl)
     .then((template) => {
       if (isDisposed) return;
 
-      const model = cloneGlbRig(template);
+      const model = cloneGlbScene(template);
       const box = new THREE.Box3().setFromObject(model);
-      const size = new THREE.Vector3(); box.getSize(size);
+      const size = new THREE.Vector3();
+      box.getSize(size);
 
-      // Normalize scale so length ~ 2.15 meters
-      const targetL = spec.gltfTargetLength ?? 2.15;
+      // Normalize scale so length ~ 2.20 meters
+      const targetL = spec.gltfTargetLength ?? 2.2;
       const rawL = Math.max(size.x, size.z, 0.1);
       const scale = targetL / rawL;
 
@@ -366,22 +298,248 @@ export function buildYamahaTMax530(
       model.rotation.y = spec.gltfRotationY ?? 0;
       model.updateMatrixWorld(true);
 
+      // Pitch forward slightly so front tire (raw minY=0.0285) and rear tire (raw minY=0.0000)
+      // BOTH sit dead-flush on asphalt at y = 0.000m
+      const rawFrontY = 0.3166;
+      const rawFrontZ = 0.8124;
+      const rawRearY = 0.3202;
+      const rawRearZ = -0.7805;
+      const pitchFix = Math.atan2(0.0285, rawFrontZ - rawRearZ);
+      const rootWrap = new THREE.Group();
+      rootWrap.add(model);
+      rootWrap.rotation.x = pitchFix;
+      rootWrap.position.y = Math.sin(pitchFix) * rawRearZ;
+      rootWrap.updateMatrixWorld(true);
+
+      const fCenter = new THREE.Vector3(0, rawFrontY, rawFrontZ).applyMatrix4(rootWrap.matrixWorld);
+      const rCenter = new THREE.Vector3(0, rawRearY, rawRearZ).applyMatrix4(rootWrap.matrixWorld);
+      frontAxleY = fCenter.y;
+      frontAxleZ = fCenter.z;
+      rearAxleY = rCenter.y;
+      rearAxleZ = rCenter.z;
+      frontTireRadius = 0.288;
+      rearTireRadius = 0.320;
+
+      frontWheelGroup.position.set(0, frontAxleY, frontAxleZ - STEER_Z);
+      rearWheelGroup.position.set(0, rearAxleY, rearAxleZ);
+      swingarmGroup.position.set(0, rearAxleY, -0.22);
+
+      const bodyGroup = new THREE.Group();
+      bodyGroup.name = 'TMaxStaticBody';
+      const steerPartsGroup = new THREE.Group();
+      steerPartsGroup.name = 'TMaxHandlebarAndForks';
+      steeringGroup.add(steerPartsGroup);
+
+      // Exact TMAX handlebar ("guidon"), switches, grips, center cover, forks, fender & axle collar meshes
+      const steerWholeMeshes = new Set([
+        'Mesh_4',  // grips & bar ends
+        'Mesh_6',  // handlebar switches, levers & controls
+        'Mesh_15', // handlebar center clamp cover
+        'Mesh_1',  // upper clamp trim
+        'Mesh_39', // front forks
+        'Mesh_11', // triple clamps
+        'Mesh_8',  // front axle cap
+        'Mesh_36', // front mudguard / calipers
+      ]);
+      // Real TMAX wheel-bearing meshes split cleanly by connected component
+      const wheelSplitMeshes = new Set([
+        'Mesh_45', // front & rear tires (mudguard.6) + rear hub
+        'Mesh_48', // front & rear rims, spokes & hubs (wheel_front.2)
+        'Mesh_49', // front & rear rim accent rings & bolts (wheel_front.4)
+        'Mesh_50', // front brake rotor/bolts (rear caliper stays static!)
+        'Mesh_17', // front hub center nut (wheel_front.5)
+        'Mesh_16', // rear brake disc / belt pulley (wheel_front.7)
+      ]);
+
+      const upgradedMats = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
+      const glowPos: number[] = [];
+
       model.traverse((node) => {
-        if (node instanceof THREE.Mesh) {
-          node.castShadow = true;
-          node.receiveShadow = true;
-          const m = node.material as THREE.MeshStandardMaterial;
-          if (m) {
-            m.envMapIntensity = 1.25;
-            if (m.name.includes('paint') || node.name.includes('Body')) {
-              paintMaterials.push(m as unknown as THREE.MeshPhysicalMaterial);
+        if (!(node instanceof THREE.Mesh)) return;
+        const m = node.material as THREE.MeshStandardMaterial;
+        let activeMat: THREE.Material = m;
+        const lowerMat = m?.name?.toLowerCase() ?? '';
+
+        if (m) {
+          const isTireOrRubber =
+            lowerMat.includes('wheel') ||
+            lowerMat.includes('tire') ||
+            lowerMat.includes('rubber') ||
+            lowerMat.includes('seat') ||
+            lowerMat.includes('mudguard');
+          const isGlass = m.transparent || lowerMat.includes('glass');
+          const isPaint = lowerMat.includes('paint') || node.name.includes('Body');
+          const isRim =
+            lowerMat === 'wheel_front.2' ||
+            lowerMat === 'wheel_front.4' ||
+            lowerMat === 'wheel_front.5';
+
+          if (!isTireOrRubber && !isGlass) {
+            let phys = upgradedMats.get(m);
+            if (!phys) {
+              phys = upgradeStandardToPhysical(m, {
+                clearcoat: isPaint ? (customization.finish === 'matte' ? 0.14 : 1.0) : 0.85,
+                clearcoatRoughness: isPaint ? (customization.finish === 'matte' ? 0.4 : 0.035) : 0.06,
+                envMapIntensity: isPaint ? 1.5 : 1.38,
+              });
+              upgradedMats.set(m, phys);
+              if (isPaint) {
+                applyFinishToClearCoat(phys, customization.finish);
+                paintMaterials.push(phys);
+              }
+              if (isRim) {
+                rimMaterials.push(phys);
+              }
+              m.dispose();
             }
+            activeMat = phys;
+          } else {
+            m.envMapIntensity = 1.25;
+            if (lowerMat === 'glass.001') {
+              m.emissive = new THREE.Color(0xedf4ff);
+              m.emissiveIntensity = 0;
+              frontGlassMats.push(m);
+            }
+            if (isRim) rimMaterials.push(m);
           }
+        }
+
+        const srcGeo = node.geometry as THREE.BufferGeometry;
+        const data = bakeMeshAttributes(srcGeo, node.matrixWorld);
+        if (!data) return;
+
+        // Collect real front headlight faces for conformal glow overlay
+        if (lowerMat === 'right_front_light' || lowerMat === 'glass.001') {
+          const { bakedPos, indexAttr, triCount } = data;
+          for (let i = 0; i + 2 < triCount; i += 3) {
+            const ia = indexAttr ? indexAttr.getX(i) : i;
+            const ib = indexAttr ? indexAttr.getX(i + 1) : i + 1;
+            const ic = indexAttr ? indexAttr.getX(i + 2) : i + 2;
+            const cx = (bakedPos[ia * 3] + bakedPos[ib * 3] + bakedPos[ic * 3]) / 3;
+            const cy = (bakedPos[ia * 3 + 1] + bakedPos[ib * 3 + 1] + bakedPos[ic * 3 + 1]) / 3;
+            const cz = (bakedPos[ia * 3 + 2] + bakedPos[ib * 3 + 2] + bakedPos[ic * 3 + 2]) / 3;
+            if (cz < 0.72 || cy < 0.66 || cy > 0.90 || Math.abs(cx) > 0.21) continue;
+            glowPos.push(
+              bakedPos[ia * 3], bakedPos[ia * 3 + 1], bakedPos[ia * 3 + 2] + 0.0012,
+              bakedPos[ib * 3], bakedPos[ib * 3 + 1], bakedPos[ib * 3 + 2] + 0.0012,
+              bakedPos[ic * 3], bakedPos[ic * 3 + 1], bakedPos[ic * 3 + 2] + 0.0012,
+            );
+          }
+        }
+
+        const allTris = (out: number[]) => {
+          for (let i = 0; i + 2 < data.triCount; i += 3) {
+            out.push(
+              data.indexAttr ? data.indexAttr.getX(i) : i,
+              data.indexAttr ? data.indexAttr.getX(i + 1) : i + 1,
+              data.indexAttr ? data.indexAttr.getX(i + 2) : i + 2,
+            );
+          }
+        };
+
+        if (steerWholeMeshes.has(node.name)) {
+          const tris: number[] = [];
+          allTris(tris);
+          if (tris.length > 0) {
+            const sm = new THREE.Mesh(
+              trackGeo(buildSubGeometry(data, srcGeo, tris, 0, 0, STEER_Z)),
+              activeMat,
+            );
+            sm.castShadow = true;
+            sm.receiveShadow = true;
+            steerPartsGroup.add(sm);
+          }
+          return;
+        }
+
+        if (!wheelSplitMeshes.has(node.name)) {
+          const tris: number[] = [];
+          allTris(tris);
+          if (tris.length > 0) {
+            const isGlass = lowerMat.includes('glass');
+            const bm = new THREE.Mesh(
+              trackGeo(buildSubGeometry(data, srcGeo, tris, 0, 0, 0)),
+              activeMat,
+            );
+            bm.castShadow = !isGlass;
+            bm.receiveShadow = !isGlass;
+            bodyGroup.add(bm);
+          }
+          return;
+        }
+
+        const { find, comps } = findConnectedComponents(data, 1500);
+        for (const cb of comps.values()) {
+          const cy = (cb.minY + cb.maxY) * 0.5;
+          const cz = (cb.minZ + cb.maxZ) * 0.5;
+          const dF = Math.hypot(cy - frontAxleY, cz - frontAxleZ);
+          const dR = Math.hypot(cy - rearAxleY, cz - rearAxleZ);
+
+          if (node.name === 'Mesh_45' || node.name === 'Mesh_48' || node.name === 'Mesh_49') {
+            if (dF < 0.08 && cz > 0) cb.target = 1;
+            else if (dR < 0.08 && cz < 0) cb.target = 2;
+          } else if (node.name === 'Mesh_50') {
+            // Front brake rotor & bolts spin; static rear brake caliper stays on bodyGroup
+            if (dF < 0.16 && cz > 0) cb.target = 1;
+          } else if (node.name === 'Mesh_17') {
+            cb.target = 1;
+          } else if (node.name === 'Mesh_16') {
+            cb.target = 2;
+          }
+        }
+
+        const bodyTris: number[] = [];
+        const frontTris: number[] = [];
+        const rearTris: number[] = [];
+        for (let i = 0; i + 2 < data.triCount; i += 3) {
+          const ia = data.indexAttr ? data.indexAttr.getX(i) : i;
+          const ib = data.indexAttr ? data.indexAttr.getX(i + 1) : i + 1;
+          const ic = data.indexAttr ? data.indexAttr.getX(i + 2) : i + 2;
+          const cls = comps.get(find(ia))!.target;
+          if (cls === 1) frontTris.push(ia, ib, ic);
+          else if (cls === 2) rearTris.push(ia, ib, ic);
+          else bodyTris.push(ia, ib, ic);
+        }
+
+        if (bodyTris.length > 0) {
+          const bm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, bodyTris, 0, 0, 0)),
+            activeMat,
+          );
+          bm.castShadow = true;
+          bm.receiveShadow = true;
+          bodyGroup.add(bm);
+        }
+        if (frontTris.length > 0) {
+          const fm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, frontTris, 0, frontAxleY, frontAxleZ)),
+            activeMat,
+          );
+          fm.castShadow = true;
+          fm.receiveShadow = true;
+          frontWheelGroup.add(fm);
+        }
+        if (rearTris.length > 0) {
+          const rm = new THREE.Mesh(
+            trackGeo(buildSubGeometry(data, srcGeo, rearTris, 0, rearAxleY, rearAxleZ)),
+            activeMat,
+          );
+          rm.castShadow = true;
+          rm.receiveShadow = true;
+          rearWheelGroup.add(rm);
         }
       });
 
+      if (glowPos.length > 0) {
+        const gGeo = trackGeo(new THREE.BufferGeometry());
+        gGeo.setAttribute('position', new THREE.Float32BufferAttribute(glowPos, 3));
+        const gMesh = new THREE.Mesh(gGeo, tmaxFrontLampOverlayMat);
+        gMesh.renderOrder = 3;
+        chassisGroup.add(gMesh);
+      }
+
       chassisGroup.remove(placeholderGroup);
-      chassisGroup.add(model);
+      chassisGroup.add(bodyGroup);
     })
     .catch((err) => {
       console.warn('Could not load TMAX GLB:', err);
@@ -410,7 +568,15 @@ export function buildYamahaTMax530(
     setSpeedUnit(useMetric: boolean) {
       useMetricUnit = useMetric;
     },
-    updateFromPhysics(state: MotorcyclePhysicsState, isNightOrTunnel: boolean) {
+    updateFromPhysics(
+      state: MotorcyclePhysicsState,
+      isNightOrTunnel: boolean,
+      headlightMode: HeadlightMode = 'off',
+      nightFactor?: number,
+    ) {
+      currentHeadlightMode = headlightMode;
+      const darkAmt = nightFactor ?? (isNightOrTunnel ? 1 : 0);
+
       root.position.set(state.x, state.y, state.z);
       root.rotation.set(0, state.heading, 0);
 
@@ -418,43 +584,51 @@ export function buildYamahaTMax530(
       chassisGroup.position.y = rideHeightOffset;
       chassisGroup.rotation.set(state.pitch, 0, state.leanAngle);
 
+      // Simultaneous turning of handlebars ("guidon"), forks, fender & front wheel!
       steeringGroup.rotation.y = state.steerAngle;
-      frontWheelGroup.rotation.y = state.steerAngle;
 
-      const frontSpin = state.wheelSpinRad * (0.32 / 0.28);
-      const rearSpin = state.wheelSpinRad * (0.32 / 0.28);
+      // Exact 1:1 rolling spin on both real wheels
+      const frontSpin = state.wheelSpinRad * (0.32 / frontTireRadius);
+      const rearSpin = state.wheelSpinRad * (0.32 / rearTireRadius);
       frontWheelGroup.rotation.x = frontSpin;
       rearWheelGroup.rotation.x = rearSpin;
 
-      frontWheelGroup.position.y = FRONT_AXLE_Y + state.suspensionFront * 0.05;
-      rearWheelGroup.position.y = REAR_AXLE_Y + state.suspensionRear * 0.05;
+      frontWheelGroup.position.y = frontAxleY + state.suspensionFront * 0.05;
+      rearWheelGroup.position.y = rearAxleY + state.suspensionRear * 0.05;
       swingarmGroup.rotation.x = state.suspensionRear * 0.12;
 
-      const headlightIntensity = isNightOrTunnel ? 4.8 : 0.8;
-      headlightSpot.intensity = headlightIntensity;
-      headlightMat.emissiveIntensity = isNightOrTunnel ? 1.6 : 0.6;
-      headlightBeamMesh.visible = isNightOrTunnel;
-      if (isNightOrTunnel) {
-        (headlightBeamMesh.material as THREE.MeshBasicMaterial).opacity = 0.09;
+      // Light emitted directly from the real tmax.glb twin front headlamp lenses
+      lampRig.update(headlightMode, darkAmt, state.isInTunnel);
+      headlightMat.emissiveIntensity =
+        headlightMode === 'high' ? 4.6 : headlightMode === 'low' ? 3.1 : 0.35;
+      tmaxFrontLampOverlayMat.opacity =
+        headlightMode === 'high' ? 0.92 : headlightMode === 'low' ? 0.65 : 0.0;
+      const glGlow = headlightMode === 'high' ? 4.2 : headlightMode === 'low' ? 2.6 : 0.0;
+      for (let i = 0; i < frontGlassMats.length; i += 1) {
+        frontGlassMats[i].emissiveIntensity = glGlow;
       }
 
       const isBraking = state.brakeApplied > 0.08;
-      brakeLightMat.emissiveIntensity = isBraking ? 4.2 : 0.72;
-      brakePointLight.intensity = isBraking ? 1.6 : 0.12;
-      brakeHaloMat.opacity = isBraking ? 0.38 : 0.06;
+      const tailOn = headlightMode !== 'off' || darkAmt > 0.3;
+      brakeLightMat.emissiveIntensity = isBraking ? 4.4 : tailOn ? 1.65 : 0.72;
+      brakePointLight.intensity = isBraking ? 3.8 * state.brakeApplied : tailOn ? 0.85 : 0.12;
+      brakeHaloMat.opacity = isBraking ? 0.82 : tailOn ? 0.24 : 0.06;
 
       drawTMaxCluster(state);
     },
     applyCustomization(custom: BikeCustomization) {
       for (const pMat of paintMaterials) {
         pMat.color.set(custom.primaryColor);
+        applyFinishToClearCoat(pMat, custom.finish);
       }
       for (const rMat of rimMaterials) {
         rMat.color.set(custom.rimColor);
+        rMat.needsUpdate = true;
       }
     },
     dispose() {
       isDisposed = true;
+      lampRig.dispose();
       signalGlowTex.dispose();
       tftTex.dispose();
       geometries.forEach((g) => g.dispose());

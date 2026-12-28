@@ -1065,7 +1065,7 @@ export function buildCoastalLinkRoad(
   // =========================================================================
   const pillarBodyGeo = trackGeo(new THREE.BoxGeometry(0.72, 0.92, 0.72));
   const pillarCapGeo = trackGeo(new THREE.BoxGeometry(0.86, 0.14, 0.86));
-  const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 1.0, 8));
+  const railTubeGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 1.0, 16));
   railTubeGeo.rotateX(Math.PI / 2);
 
   const pillarBodyMats: THREE.Matrix4[] = [];
@@ -1138,12 +1138,12 @@ export function buildCoastalLinkRoad(
   // =========================================================================
   // 4. 3 SEASIDE MINI-PARKING BAYS ("DES MINI PARKING AU BORD DE LA MER")
   // =========================================================================
-  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 8.6, 8));
-  const armGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 2.2, 6));
+  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 8.6, 18));
+  const armGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 2.2, 14));
   armGeo.rotateZ(Math.PI / 2);
   const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.12, 0.3));
   const lampLensGeo = trackGeo(new THREE.BoxGeometry(0.72, 0.06, 0.22));
-  const poleBaseGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.36, 8));
+  const poleBaseGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.36, 18));
 
   const addDualArmCoastalPole = (x: number, y: number, z: number, yaw: number, withLight: boolean) => {
     const pg = new THREE.Group();
@@ -1299,22 +1299,22 @@ export function buildCoastalLinkRoad(
 
   // Shared geometries for the ornate park bench (local X = length 1.72m, +Z = seat front, +Y = up from y=0)
   const slatGeo = trackGeo(new THREE.BoxGeometry(1.68, 0.022, 0.072));
-  const boltGeo = trackGeo(new THREE.SphereGeometry(0.0085, 6, 6));
-  const footPadGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.046, 0.024, 8));
+  const boltGeo = trackGeo(new THREE.SphereGeometry(0.0085, 12, 10));
+  const footPadGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.046, 0.024, 16));
   const centerLegGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.40, 0.032));
   const centerFootGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.018, 0.12));
   const centerSeatBarGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.016, 0.42));
   const centerBackBarGeo = trackGeo(new THREE.BoxGeometry(0.03, 0.42, 0.016));
-  const scrollRingLgGeo = trackGeo(new THREE.TorusGeometry(0.048, 0.0095, 8, 18));
+  const scrollRingLgGeo = trackGeo(new THREE.TorusGeometry(0.048, 0.0095, 14, 28));
   scrollRingLgGeo.rotateY(Math.PI / 2);
-  const scrollRingSmGeo = trackGeo(new THREE.TorusGeometry(0.030, 0.008, 8, 16));
+  const scrollRingSmGeo = trackGeo(new THREE.TorusGeometry(0.030, 0.008, 14, 24));
   scrollRingSmGeo.rotateY(Math.PI / 2);
-  const medallionGeo = trackGeo(new THREE.TorusGeometry(0.024, 0.008, 8, 14));
+  const medallionGeo = trackGeo(new THREE.TorusGeometry(0.024, 0.008, 14, 22));
   medallionGeo.rotateY(Math.PI / 2);
 
   const mkTube = (pts: [number, number, number][], radius: number, segs = 18) => {
     const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    return trackGeo(new THREE.TubeGeometry(curve, segs, radius, 8, false));
+    return trackGeo(new THREE.TubeGeometry(curve, segs, radius, 16, false));
   };
 
   // Ornate cast-iron side frame curves (built in YZ plane at x=0, reused for both x=-0.76 and x=+0.76)
@@ -1639,7 +1639,7 @@ export function buildCoastalLinkRoad(
       new THREE.Vector3(0.032, 0.004, bookL * 0.65),
     ]);
     const ribbonTube = new THREE.Mesh(
-      trackGeo(new THREE.TubeGeometry(ribbonShape, 8, 0.0055, 4, false)),
+      trackGeo(new THREE.TubeGeometry(ribbonShape, 20, 0.0055, 10, false)),
       ribbonMat,
     );
     ribbonTube.scale.set(1.6, 0.35, 1);
@@ -1691,7 +1691,7 @@ export function buildCoastalLinkRoad(
     islandCenter.receiveShadow = true;
     pkGroup.add(islandCenter);
 
-    const capGeo = trackGeo(new THREE.CylinderGeometry(islandW * 0.5, islandW * 0.5, 0.24, 18));
+    const capGeo = trackGeo(new THREE.CylinderGeometry(islandW * 0.5, islandW * 0.5, 0.24, 36));
     for (const endSign of [-1, 1]) {
       const cap = new THREE.Mesh(capGeo, greyPaverMat);
       cap.position.set(islandX, 0.14, endSign * (islandLen * 0.5));

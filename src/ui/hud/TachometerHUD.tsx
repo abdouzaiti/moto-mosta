@@ -6,12 +6,14 @@ interface TachometerHUDProps {
   telemetry: TelemetryData;
   useMetric: boolean;
   onToggleTurnSignal?: (target: 'left' | 'right' | 'hazard') => void;
+  onToggleHeadlight?: () => void;
 }
 
 export const TachometerHUD: React.FC<TachometerHUDProps> = ({
   telemetry,
   useMetric,
   onToggleTurnSignal,
+  onToggleHeadlight,
 }) => {
   const {
     speedKmh,
@@ -23,6 +25,7 @@ export const TachometerHUD: React.FC<TachometerHUDProps> = ({
     leanAngleDeg,
     turnSignal,
     turnSignalLit,
+    headlightMode,
   } = telemetry;
 
   const displaySpeed = useMetric ? speedKmh : Math.round(speedKmh * 0.621371);
@@ -241,6 +244,56 @@ export const TachometerHUD: React.FC<TachometerHUDProps> = ({
               }`}
             >
               <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {onToggleHeadlight && (
+          <div className="pointer-events-auto flex items-center pr-1 border-r border-white/10">
+            <button
+              type="button"
+              onClick={onToggleHeadlight}
+              aria-label={`Headlights: ${headlightMode}`}
+              title={`Lights (L): ${
+                headlightMode === 'off'
+                  ? 'Off'
+                  : headlightMode === 'low'
+                    ? 'Low Beam'
+                    : 'High Beam'
+              }`}
+              className={`h-5 w-6 sm:h-6 sm:w-7 [@media(max-height:540px)]:h-5 [@media(max-height:540px)]:w-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                headlightMode === 'high'
+                  ? 'bg-sky-400 text-slate-950 shadow-[0_0_9px_rgba(56,189,248,0.9)]'
+                  : headlightMode === 'low'
+                    ? 'bg-emerald-400/90 text-slate-950 shadow-[0_0_7px_rgba(52,211,153,0.75)]'
+                    : 'bg-white/[0.04] hover:bg-white/[0.12] text-slate-400'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                {/* Headlamp housing D-shape */}
+                <path d="M12 6c-3.5 0-5 2.7-5 6s1.5 6 5 6h2V6h-2z" />
+                {headlightMode === 'high' ? (
+                  <>
+                    <line x1="17" y1="8" x2="22" y2="8" />
+                    <line x1="17" y1="12" x2="22" y2="12" />
+                    <line x1="17" y1="16" x2="22" y2="16" />
+                  </>
+                ) : (
+                  <>
+                    <line x1="17" y1="8.5" x2="22" y2="10.2" />
+                    <line x1="17" y1="12" x2="22" y2="13.7" />
+                    <line x1="17" y1="15.5" x2="22" y2="17.2" />
+                  </>
+                )}
+              </svg>
             </button>
           </div>
         )}
