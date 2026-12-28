@@ -56,6 +56,7 @@ export interface MotorcycleSpec {
   defaultColor: string;
   defaultAccentColor: string;
   defaultRimColor: string;
+  defaultFinish?: PaintFinish;
   /** Optional URL for loading a Blender GLTF/GLB model */
   gltfModelUrl?: string;
   /** Optional Y-axis rotation (radians) to orient the GLB nose toward +Z */

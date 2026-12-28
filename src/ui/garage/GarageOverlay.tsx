@@ -34,7 +34,7 @@ export const GarageOverlay: React.FC<GarageOverlayProps> = ({
       primaryColor: spec.defaultColor,
       accentColor: spec.defaultAccentColor,
       rimColor: spec.defaultRimColor,
-      finish: customization.finish,
+      finish: spec.defaultFinish ?? customization.finish,
     });
   };
 

@@ -94,15 +94,9 @@ export function buildMotorcycleRig(
   const paintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(customization.primaryColor),
-      metalness: customization.finish === 'metallic' ? 0.72 : customization.finish === 'gloss' ? 0.18 : 0.12,
-      roughness: customization.finish === 'matte' ? 0.62 : 0.14,
-      clearcoat: customization.finish === 'matte' ? 0.12 : 1.0,
-      clearcoatRoughness: customization.finish === 'matte' ? 0.42 : 0.03,
-      ior: 1.52,
-      reflectivity: 1.0,
-      envMapIntensity: customization.finish === 'matte' ? 1.05 : 1.48,
     }),
   );
+  applyFinishToClearCoat(paintMat, customization.finish);
   paintMaterials.push(paintMat);
 
   const accentMat = trackMat(
@@ -886,6 +880,40 @@ export function buildMotorcycleRig(
   const klightLeftBlinkMats: THREE.MeshStandardMaterial[] = [];
   const klightRightBlinkMats: THREE.MeshStandardMaterial[] = [];
   const klightHeadlightMats: THREE.MeshStandardMaterial[] = [];
+  const klightGlbMats: THREE.MeshPhysicalMaterial[] = [];
+  let activeKlightFinish: BikeCustomization['finish'] = customization.finish;
+
+  const applyKlightFinish = (
+    mat: THREE.MeshPhysicalMaterial,
+    finish: BikeCustomization['finish'],
+  ) => {
+    if (finish === 'matte') {
+      mat.clearcoat = 0.0;
+      mat.clearcoatRoughness = 0.9;
+      mat.ior = 1.44;
+      mat.reflectivity = 0.12;
+      mat.envMapIntensity = 0.48;
+      mat.roughness = 1.0;
+      mat.metalness = 0.45;
+    } else if (finish === 'gloss') {
+      mat.clearcoat = 0.85;
+      mat.clearcoatRoughness = 0.06;
+      mat.ior = 1.52;
+      mat.reflectivity = 0.95;
+      mat.envMapIntensity = 1.35;
+      mat.roughness = 0.72;
+      mat.metalness = 0.65;
+    } else {
+      mat.clearcoat = 0.92;
+      mat.clearcoatRoughness = 0.045;
+      mat.ior = 1.55;
+      mat.reflectivity = 1.0;
+      mat.envMapIntensity = 1.48;
+      mat.roughness = 0.65;
+      mat.metalness = 0.95;
+    }
+    mat.needsUpdate = true;
+  };
 
   // --- Bike-Specific Headlight Rig (Classic 3200K round chrome halogen for K-Light 202,
   //     or category-matched optics for procedural bikes) ---
@@ -1486,12 +1514,10 @@ export function buildMotorcycleRig(
               if (!m.transparent) {
                 let phys = upgradedKlightMats.get(m);
                 if (!phys) {
-                  phys = upgradeStandardToPhysical(m, {
-                    clearcoat: customization.finish === 'matte' ? 0.14 : 0.86,
-                    clearcoatRoughness: customization.finish === 'matte' ? 0.4 : 0.055,
-                    envMapIntensity: customization.finish === 'matte' ? 1.05 : 1.4,
-                  });
+                  phys = upgradeStandardToPhysical(m);
+                  applyKlightFinish(phys, activeKlightFinish);
                   upgradedKlightMats.set(m, phys);
+                  klightGlbMats.push(phys);
                   m.dispose();
                 }
                 return phys;
@@ -1667,6 +1693,12 @@ export function buildMotorcycleRig(
                 const cloned = src.clone();
                 cloned.emissive = new THREE.Color(emissiveHex);
                 cloned.emissiveIntensity = initialIntensity;
+                if (cloned instanceof THREE.MeshPhysicalMaterial) {
+                  cloned.clearcoat = 0.9;
+                  cloned.clearcoatRoughness = 0.04;
+                  cloned.reflectivity = 0.95;
+                  cloned.envMapIntensity = 1.4;
+                }
                 cloned.needsUpdate = true;
                 bucket.push(cloned);
                 return cloned;
@@ -2434,11 +2466,15 @@ export function buildMotorcycleRig(
   };
 
   const applyCustomization = (custom: BikeCustomization) => {
+    activeKlightFinish = custom.finish;
     const primary = new THREE.Color(custom.primaryColor);
     const rim = new THREE.Color(custom.rimColor);
     for (const pm of paintMaterials) {
       pm.color.copy(primary);
       applyFinishToClearCoat(pm, custom.finish);
+    }
+    for (const km of klightGlbMats) {
+      applyKlightFinish(km, custom.finish);
     }
     for (const rm of rimMaterials) {
       rm.color.copy(rim);
@@ -2594,6 +2630,7 @@ export function buildMotorcycleRig(
       klightLeftBlinkMats.forEach((m) => m.dispose());
       klightRightBlinkMats.forEach((m) => m.dispose());
       klightHeadlightMats.forEach((m) => m.dispose());
+      klightGlbMats.forEach((m) => m.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

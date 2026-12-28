@@ -1,9 +1,10 @@
 import type { BikeCustomization, GameSettings } from '../config/types';
 import { detectDefaultGraphicsPreset } from '../config/graphicsPresets';
-import { MOTORCYCLES } from '../config/motorcycles';
+import { getMotorcycleById, MOTORCYCLES } from '../config/motorcycles';
 
 const SETTINGS_KEY = 'motohorizon_settings_v1';
-const CUSTOMIZATION_KEY = 'motohorizon_customization_v1';
+const LEGACY_CUSTOMIZATION_KEY = 'motohorizon_customization_v1';
+const CUSTOMIZATION_KEY = 'motohorizon_customization_v2';
 const ODOMETER_KEY = 'motohorizon_odometer_v1';
 
 export function getDefaultSettings(): GameSettings {
@@ -60,16 +61,28 @@ export function getDefaultCustomization(): BikeCustomization {
     primaryColor: first.defaultColor,
     accentColor: first.defaultAccentColor,
     rimColor: first.defaultRimColor,
-    finish: 'metallic',
+    finish: first.defaultFinish ?? 'matte',
   };
 }
 
 export function loadCustomization(): BikeCustomization {
   const defaults = getDefaultCustomization();
   try {
-    const raw = localStorage.getItem(CUSTOMIZATION_KEY);
-    if (!raw) return defaults;
-    return { ...defaults, ...(JSON.parse(raw) as Partial<BikeCustomization>) };
+    const rawV2 = localStorage.getItem(CUSTOMIZATION_KEY);
+    if (rawV2) {
+      return { ...defaults, ...(JSON.parse(rawV2) as Partial<BikeCustomization>) };
+    }
+    const rawLegacy = localStorage.getItem(LEGACY_CUSTOMIZATION_KEY);
+    if (!rawLegacy) return defaults;
+    const parsed = JSON.parse(rawLegacy) as Partial<BikeCustomization>;
+    const spec = getMotorcycleById(parsed.bikeId ?? defaults.bikeId);
+    const migrated: BikeCustomization = {
+      ...defaults,
+      ...parsed,
+      finish: spec.defaultFinish ?? parsed.finish ?? defaults.finish,
+    };
+    localStorage.setItem(CUSTOMIZATION_KEY, JSON.stringify(migrated));
+    return migrated;
   } catch {
     return defaults;
   }

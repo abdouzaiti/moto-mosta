@@ -27,7 +27,41 @@ export function buildYamahaTMax530(
   const materials: THREE.Material[] = [];
   const customTextures: THREE.Texture[] = [];
   const paintMaterials: THREE.MeshPhysicalMaterial[] = [];
+  const bodyFinishMats: THREE.MeshPhysicalMaterial[] = [];
   const rimMaterials: THREE.MeshStandardMaterial[] = [];
+  let activeFinish: BikeCustomization['finish'] = customization.finish;
+
+  const applyTMaxBodyFinish = (
+    mat: THREE.MeshPhysicalMaterial,
+    finish: BikeCustomization['finish'],
+  ) => {
+    if (finish === 'matte') {
+      mat.metalness = 0.05;
+      mat.roughness = 0.86;
+      mat.clearcoat = 0.0;
+      mat.clearcoatRoughness = 0.9;
+      mat.ior = 1.44;
+      mat.reflectivity = 0.14;
+      mat.envMapIntensity = 0.48;
+    } else if (finish === 'gloss') {
+      mat.metalness = 0.15;
+      mat.roughness = 0.22;
+      mat.clearcoat = 0.95;
+      mat.clearcoatRoughness = 0.04;
+      mat.ior = 1.52;
+      mat.reflectivity = 0.95;
+      mat.envMapIntensity = 1.35;
+    } else {
+      mat.metalness = 0.52;
+      mat.roughness = 0.26;
+      mat.clearcoat = 1.0;
+      mat.clearcoatRoughness = 0.04;
+      mat.ior = 1.55;
+      mat.reflectivity = 1.0;
+      mat.envMapIntensity = 1.45;
+    }
+    mat.needsUpdate = true;
+  };
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -94,11 +128,9 @@ export function buildYamahaTMax530(
   const previewPaintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(customization.primaryColor),
-      metalness: 0.7,
-      roughness: 0.2,
-      clearcoat: 0.9,
     }),
   );
+  applyFinishToClearCoat(previewPaintMat, customization.finish);
   paintMaterials.push(previewPaintMat);
 
   const previewTireMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.85 }));
@@ -462,40 +494,80 @@ export function buildYamahaTMax530(
         const lowerMat = m?.name?.toLowerCase() ?? '';
 
         if (m) {
-          const isTireOrRubber =
-            lowerMat.includes('wheel') ||
-            lowerMat.includes('tire') ||
-            lowerMat.includes('rubber') ||
-            lowerMat.includes('seat') ||
-            lowerMat.includes('mudguard');
           const isGlass = m.transparent || lowerMat.includes('glass');
-          const isPaint = lowerMat.includes('paint') || node.name.includes('Body');
+          const isLamp = lowerMat === 'right_front_light';
           const isRim =
             lowerMat === 'wheel_front.2' ||
             lowerMat === 'wheel_front.4' ||
             lowerMat === 'wheel_front.5';
+          const isHardwareMetal =
+            lowerMat.startsWith('forks_') ||
+            lowerMat === 'wheel_front.1' ||
+            lowerMat === 'wheel_front.7' ||
+            lowerMat === 'logo.0';
+          const isTireOrMatteTrim =
+            lowerMat.includes('wheel_rear') ||
+            lowerMat === 'wheel_front.3' ||
+            lowerMat.includes('tire') ||
+            lowerMat.includes('rubber') ||
+            lowerMat.includes('seat') ||
+            lowerMat.includes('mudguard') ||
+            lowerMat.startsWith('.') ||
+            lowerMat === 'material_7' ||
+            lowerMat === 'material_8_material' ||
+            lowerMat === 'material_9_material' ||
+            lowerMat === 'mesh_0189.0' ||
+            lowerMat === 'mesh_0198.0';
 
-          if (!isTireOrRubber && !isGlass) {
+          if (!isTireOrMatteTrim && !isGlass) {
             let phys = upgradedMats.get(m);
             if (!phys) {
-              phys = upgradeStandardToPhysical(m, {
-                clearcoat: isPaint ? (customization.finish === 'matte' ? 0.14 : 1.0) : 0.85,
-                clearcoatRoughness: isPaint ? (customization.finish === 'matte' ? 0.4 : 0.035) : 0.06,
-                envMapIntensity: isPaint ? 1.5 : 1.38,
-              });
-              upgradedMats.set(m, phys);
-              if (isPaint) {
-                applyFinishToClearCoat(phys, customization.finish);
-                paintMaterials.push(phys);
-              }
-              if (isRim) {
+              if (isLamp) {
+                phys = trackMat(
+                  upgradeStandardToPhysical(m, {
+                    clearcoat: 0.85,
+                    clearcoatRoughness: 0.05,
+                    envMapIntensity: 1.35,
+                  }),
+                );
+              } else if (isRim) {
+                phys = trackMat(
+                  upgradeStandardToPhysical(m, {
+                    clearcoat: 0.35,
+                    clearcoatRoughness: 0.14,
+                    envMapIntensity: 1.15,
+                  }),
+                );
+                phys.metalness = 0.82;
+                phys.roughness = 0.28;
                 rimMaterials.push(phys);
+              } else if (isHardwareMetal) {
+                phys = trackMat(
+                  upgradeStandardToPhysical(m, {
+                    clearcoat: 0.2,
+                    clearcoatRoughness: 0.16,
+                    envMapIntensity: 1.05,
+                  }),
+                );
+                phys.metalness = 0.72;
+                phys.roughness = 0.34;
+              } else {
+                phys = trackMat(upgradeStandardToPhysical(m));
+                applyTMaxBodyFinish(phys, activeFinish);
+                bodyFinishMats.push(phys);
               }
+              upgradedMats.set(m, phys);
               m.dispose();
             }
             activeMat = phys;
           } else {
-            m.envMapIntensity = 1.25;
+            if (!isGlass) {
+              m.roughness = 0.86;
+              m.metalness = 0.04;
+              m.envMapIntensity = 0.48;
+            } else {
+              m.envMapIntensity = 1.25;
+            }
             if (lowerMat === 'glass.001') {
               m.emissive = new THREE.Color(0xedf4ff);
               m.emissiveIntensity = 0;
@@ -899,9 +971,13 @@ export function buildYamahaTMax530(
       drawTMaxCluster(state);
     },
     applyCustomization(custom: BikeCustomization) {
+      activeFinish = custom.finish;
       for (const pMat of paintMaterials) {
         pMat.color.set(custom.primaryColor);
         applyFinishToClearCoat(pMat, custom.finish);
+      }
+      for (const bfMat of bodyFinishMats) {
+        applyTMaxBodyFinish(bfMat, custom.finish);
       }
       for (const rMat of rimMaterials) {
         rMat.color.set(custom.rimColor);

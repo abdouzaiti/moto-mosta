@@ -171,13 +171,14 @@ export function applyFinishToClearCoat(
     mat.reflectivity = 1.0;
     mat.envMapIntensity = 1.45;
   } else {
-    mat.metalness = 0.12;
-    mat.roughness = 0.62;
-    mat.clearcoat = 0.12;
-    mat.clearcoatRoughness = 0.42;
-    mat.ior = 1.5;
-    mat.reflectivity = 0.5;
-    mat.envMapIntensity = 1.05;
+    // True flat / satin automotive matte — zero clearcoat glass reflection
+    mat.metalness = 0.04;
+    mat.roughness = 0.85;
+    mat.clearcoat = 0.0;
+    mat.clearcoatRoughness = 0.9;
+    mat.ior = 1.44;
+    mat.reflectivity = 0.14;
+    mat.envMapIntensity = 0.45;
   }
   mat.needsUpdate = true;
 }
