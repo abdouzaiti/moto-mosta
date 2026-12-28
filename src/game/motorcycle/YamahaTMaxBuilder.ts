@@ -222,10 +222,42 @@ export function buildYamahaTMax530(
     }),
   );
   const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.214, 0.068)), tftScreenMat);
-  tftScreenMesh.position.set(0, 1.0735, 0.5596);
+  tftScreenMesh.position.set(0, 1.0746, 0.5572);
   tftScreenMesh.rotation.set(0.568, Math.PI, 0);
   tftScreenMesh.renderOrder = 2;
   chassisGroup.add(tftScreenMesh);
+
+  // Translucent lightly-smoked acrylic windscreen ("visière") & clear gauge lens cover materials
+  const windscreenGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xcce2f5,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.04,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      ior: 1.49,
+      reflectivity: 0.85,
+      envMapIntensity: 1.75,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const gaugeGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe6f2ff,
+      transparent: true,
+      opacity: 0.14,
+      roughness: 0.03,
+      metalness: 0.04,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.02,
+      envMapIntensity: 1.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
 
   let useMetricUnit = true;
   let currentHeadlightMode: HeadlightMode = 'off';
@@ -564,6 +596,78 @@ export function buildYamahaTMax530(
             steerPartsGroup.add(
               new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, bezelTris, 0, 0, STEER_Z)), activeMat),
             );
+          }
+          return;
+        }
+
+        if (node.name === 'Mesh_46') {
+          // Real TMAX windscreen ("visière") is the upper (500t) component of Mesh_46; render as real clear tinted glass!
+          const { find, comps } = findConnectedComponents(data, 1500);
+          for (const cb of comps.values()) {
+            if (cb.minY > 1.0) {
+              cb.target = 3;
+            }
+          }
+          const visorTris: number[] = [];
+          const otherTris: number[] = [];
+          for (let i = 0; i + 2 < data.triCount; i += 3) {
+            const ia = data.indexAttr ? data.indexAttr.getX(i) : i;
+            const ib = data.indexAttr ? data.indexAttr.getX(i + 1) : i + 1;
+            const ic = data.indexAttr ? data.indexAttr.getX(i + 2) : i + 2;
+            if (comps.get(find(ia))!.target === 3) visorTris.push(ia, ib, ic);
+            else otherTris.push(ia, ib, ic);
+          }
+          if (visorTris.length > 0) {
+            const vm = new THREE.Mesh(
+              trackGeo(buildSubGeometry(data, srcGeo, visorTris, 0, 0, 0)),
+              windscreenGlassMat,
+            );
+            vm.castShadow = false;
+            vm.receiveShadow = false;
+            vm.renderOrder = 4;
+            bodyGroup.add(vm);
+          }
+          if (otherTris.length > 0) {
+            const om = new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, otherTris, 0, 0, 0)), activeMat);
+            om.castShadow = false;
+            om.receiveShadow = false;
+            bodyGroup.add(om);
+          }
+          return;
+        }
+
+        if (node.name === 'Mesh_18') {
+          // Twin (43t) instrument cover lenses in Mesh_18 must be clear protective glass so the real counter is visible!
+          const { find, comps } = findConnectedComponents(data, 1500);
+          for (const cb of comps.values()) {
+            if (cb.tris === 43 && cb.minY > 1.02 && cb.maxY < 1.15 && cb.minZ > 0.49 && cb.maxZ < 0.595) {
+              cb.target = 3;
+            }
+          }
+          const glassTris: number[] = [];
+          const trimTris: number[] = [];
+          for (let i = 0; i + 2 < data.triCount; i += 3) {
+            const ia = data.indexAttr ? data.indexAttr.getX(i) : i;
+            const ib = data.indexAttr ? data.indexAttr.getX(i + 1) : i + 1;
+            const ic = data.indexAttr ? data.indexAttr.getX(i + 2) : i + 2;
+            if (comps.get(find(ia))!.target === 3) glassTris.push(ia, ib, ic);
+            else trimTris.push(ia, ib, ic);
+          }
+          if (trimTris.length > 0) {
+            const tm = new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, trimTris, 0, 0, 0)), activeMat);
+            tm.castShadow = true;
+            tm.receiveShadow = true;
+            bodyGroup.add(tm);
+          }
+          if (glassTris.length > 0) {
+            const gm = new THREE.Mesh(
+              trackGeo(buildSubGeometry(data, srcGeo, glassTris, 0, 0, 0)),
+              gaugeGlassMat,
+            );
+            gm.castShadow = false;
+            gm.receiveShadow = false;
+            gm.renderOrder = 3;
+            bodyGroup.add(gm);
           }
           return;
         }
