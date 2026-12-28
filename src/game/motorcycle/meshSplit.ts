@@ -225,3 +225,60 @@ export function buildSubGeometry(
   outGeo.computeBoundingSphere();
   return outGeo;
 }
+
+export interface PlanarUVOptions {
+  /** Flip horizontal U direction (use true for rider-facing text displays; false for mirror reflections) */
+  flipU?: boolean;
+  /** Screen pitch tilt in radians (N = (0, sin(tilt), -cos(tilt)), vertical axis along (0, cos(tilt), sin(tilt))) */
+  tiltPitchRad?: number;
+}
+
+/**
+ * Overwrites vertex UVs of an extracted BufferGeometry using normalized 0..1 planar projection
+ * facing the rider (-Z), so live WebGLRenderTarget mirrors and canvas dashboards map 1:1.
+ */
+export function applyPlanarUVs(
+  geo: THREE.BufferGeometry,
+  options: PlanarUVOptions = {},
+): THREE.BufferGeometry {
+  const posAttr = geo.getAttribute('position');
+  if (!posAttr) return geo;
+
+  const { flipU = false, tiltPitchRad = 0 } = options;
+  const cosT = Math.cos(tiltPitchRad);
+  const sinT = Math.sin(tiltPitchRad);
+  const count = posAttr.count;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+
+  for (let i = 0; i < count; i += 1) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const vCoord = y * cosT + z * sinT;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (vCoord < minV) minV = vCoord;
+    if (vCoord > maxV) maxV = vCoord;
+  }
+
+  const spanX = Math.max(maxX - minX, 1e-5);
+  const spanV = Math.max(maxV - minV, 1e-5);
+  const uvArr = new Float32Array(count * 2);
+
+  for (let i = 0; i < count; i += 1) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const vCoord = y * cosT + z * sinT;
+    const rawU = (x - minX) / spanX;
+    uvArr[i * 2] = flipU ? 1 - rawU : rawU;
+    uvArr[i * 2 + 1] = (vCoord - minV) / spanV;
+  }
+
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  return geo;
+}

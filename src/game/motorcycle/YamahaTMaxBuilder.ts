@@ -5,7 +5,7 @@ import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { BuiltMotorcycleRig } from './MotorcycleBuilder';
 import { applyFinishToClearCoat, cloneGlbScene, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
 import { buildMotorcycleLampRig } from './lampOptics';
-import { bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
+import { applyPlanarUVs, bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
 
 /**
  * Builds the Yamaha TMAX Turbo 530 super scooter rig using /models/tmax.glb.
@@ -200,11 +200,11 @@ export function buildYamahaTMax530(
   brakeHalo.rotation.y = Math.PI;
   chassisGroup.add(brakeHalo);
 
-  // --- TMAX TFT Dashboard (frame-mounted above nose fairing) ---
+  // --- Authentic Yamaha TMAX 530 Twin-Dial + Center LCD Dashboard (aligned to real tmax.glb cluster) ---
   const maxAniso = isSoftwareGl ? 2 : 8;
   const tftCanvas = document.createElement('canvas');
-  tftCanvas.width = 512;
-  tftCanvas.height = 256;
+  tftCanvas.width = 640;
+  tftCanvas.height = 204;
   const tftCtx = tftCanvas.getContext('2d')!;
   const tftTex = trackTex(new THREE.CanvasTexture(tftCanvas));
   tftTex.colorSpace = THREE.SRGBColorSpace;
@@ -213,12 +213,18 @@ export function buildYamahaTMax530(
   const tftScreenMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: tftTex,
+      transparent: true,
+      alphaTest: 0.05,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
-  const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.176, 0.088)), tftScreenMat);
-  tftScreenMesh.position.set(0, 1.02, 0.46);
-  tftScreenMesh.rotation.set(0.52, Math.PI, 0);
+  const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.214, 0.068)), tftScreenMat);
+  tftScreenMesh.position.set(0, 1.0735, 0.5596);
+  tftScreenMesh.rotation.set(0.568, Math.PI, 0);
+  tftScreenMesh.renderOrder = 2;
   chassisGroup.add(tftScreenMesh);
 
   let useMetricUnit = true;
@@ -226,51 +232,114 @@ export function buildYamahaTMax530(
 
   const drawTMaxCluster = (state: MotorcyclePhysicsState) => {
     const ctx = tftCtx;
-    ctx.fillStyle = '#050811';
-    ctx.fillRect(0, 0, 512, 256);
+    ctx.clearRect(0, 0, 640, 204);
 
-    ctx.strokeStyle = '#2563eb';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(8, 8, 496, 240);
+    // Helper for TMAX circular dials (aligned to GLB twin bezels at x = ±0.077m)
+    const drawDial = (cx: number, cy: number, radius: number, needleFrac: number, isTach: boolean) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#070b14';
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = isTach ? '#38bdf8' : '#2563eb';
+      ctx.stroke();
 
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('YAMAHA', 22, 30);
+      const startAng = Math.PI * 0.78;
+      const sweepAng = Math.PI * 1.44;
+      const steps = isTach ? 10 : 12;
+      for (let i = 0; i <= steps; i += 1) {
+        const f = i / steps;
+        const a = startAng + f * sweepAng;
+        const rIn = radius - 16;
+        const rOut = radius - 6;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+        ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
+        ctx.lineWidth = i % 2 === 0 ? 3 : 1.5;
+        ctx.strokeStyle = isTach && f >= 0.8 ? '#ef4444' : '#cbd5e1';
+        ctx.stroke();
+      }
 
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('TMAX TURBO 530', 114, 30);
+      // Sweeping needle
+      const nAng = startAng + Math.min(1, Math.max(0, needleFrac)) * sweepAng;
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(nAng) * 14, cy - Math.sin(nAng) * 14);
+      ctx.lineTo(cx + Math.cos(nAng) * (radius - 14), cy + Math.sin(nAng) * (radius - 14));
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#ef4444';
+      ctx.stroke();
 
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(360, 14, 62, 20);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TURBO', 391, 28);
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.restore();
+    };
 
     const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 92px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(String(speedVal).padStart(3, '0'), 22, 178);
+    const maxSpeedScale = useMetricUnit ? 220 : 140;
+    const rpmFrac = Math.min(1, Math.max(0, state.rpm / spec.maxRpm));
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', 202, 178);
-
-    const gearLabel = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : 'DRIVE';
-    ctx.fillStyle = '#2563eb';
-    ctx.fillRect(372, 108, 112, 82);
+    // Left dial: Speedometer
+    drawDial(89, 102, 84, speedVal / maxSpeedScale, false);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 32px sans-serif';
+    ctx.font = 'bold 34px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gearLabel, 428, 160);
+    ctx.fillText(String(speedVal), 89, 148);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', 89, 165);
+
+    // Right dial: Tachometer + RPM
+    drawDial(551, 102, 84, rpmFrac, true);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${(state.rpm / 1000).toFixed(1)}`, 551, 146);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('x1000 RPM', 551, 163);
+
+    // Center Multi-Info LCD Panel (x = 248..392, y = 16..188)
+    ctx.fillStyle = '#070c17';
+    ctx.fillRect(248, 16, 144, 172);
+    ctx.strokeStyle = '#1e40af';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(248, 16, 144, 172);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('YAMAHA TMAX', 320, 38);
+
+    const gearLabel = state.speedMs < 0.4 && state.throttleApplied < 0.05 ? 'N' : 'D';
+    ctx.fillStyle = gearLabel === 'N' ? '#10b981' : '#2563eb';
+    ctx.fillRect(284, 52, 72, 62);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 46px monospace';
+    ctx.fillText(gearLabel, 320, 100);
+
+    // Fuel bar
+    const fuelW = Math.round((108 * state.fuelPercent) / 100);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(266, 128, 108, 10);
+    ctx.fillStyle = state.fuelPercent < 20 ? '#ef4444' : '#22c55e';
+    ctx.fillRect(266, 128, fuelW, 10);
+
+    // Signals & Headlight indicator
+    const leftOn = state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
+    const rightOn = state.turnSignalLit && (state.turnSignal === 'right' || state.turnSignal === 'hazard');
+    ctx.fillStyle = leftOn ? '#22c55e' : 'rgba(148, 163, 184, 0.25)';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText('◀', 274, 170);
+    ctx.fillStyle = rightOn ? '#22c55e' : 'rgba(148, 163, 184, 0.25)';
+    ctx.fillText('▶', 366, 170);
 
     if (currentHeadlightMode !== 'off') {
       ctx.fillStyle = currentHeadlightMode === 'high' ? '#38bdf8' : '#34d399';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText(currentHeadlightMode === 'high' ? 'HIGH BEAM' : 'LOW BEAM', 428, 224);
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(currentHeadlightMode === 'high' ? 'HI' : 'LO', 320, 168);
     }
 
     tftTex.needsUpdate = true;
@@ -437,6 +506,102 @@ export function buildYamahaTMax530(
           }
         };
 
+        if (node.name === 'Mesh_12') {
+          // Real handlebar mirror glass lenses in tmax.glb: split rear-facing mirror faces per side onto steeringGroup!
+          const { bakedPos, indexAttr, triCount } = data;
+          const leftMirrorTris: number[] = [];
+          const rightMirrorTris: number[] = [];
+          const bezelTris: number[] = [];
+          const tmpA = new THREE.Vector3();
+          const tmpB = new THREE.Vector3();
+          const tmpC = new THREE.Vector3();
+          const e1 = new THREE.Vector3();
+          const e2 = new THREE.Vector3();
+          const fn = new THREE.Vector3();
+
+          for (let i = 0; i + 2 < triCount; i += 3) {
+            const ia = indexAttr ? indexAttr.getX(i) : i;
+            const ib = indexAttr ? indexAttr.getX(i + 1) : i + 1;
+            const ic = indexAttr ? indexAttr.getX(i + 2) : i + 2;
+            const ax = bakedPos[ia * 3];
+            const ay = bakedPos[ia * 3 + 1];
+            const az = bakedPos[ia * 3 + 2];
+            const bx = bakedPos[ib * 3];
+            const by = bakedPos[ib * 3 + 1];
+            const bz = bakedPos[ib * 3 + 2];
+            const cxv = bakedPos[ic * 3];
+            const cyv = bakedPos[ic * 3 + 1];
+            const czv = bakedPos[ic * 3 + 2];
+            tmpA.set(ax, ay, az);
+            tmpB.set(bx, by, bz);
+            tmpC.set(cxv, cyv, czv);
+            e1.subVectors(tmpB, tmpA);
+            e2.subVectors(tmpC, tmpA);
+            fn.crossVectors(e1, e2).normalize();
+            const cx = (ax + bx + cxv) / 3;
+            if (fn.z < -0.45) {
+              if (cx > 0) leftMirrorTris.push(ia, ib, ic);
+              else rightMirrorTris.push(ia, ib, ic);
+            } else {
+              bezelTris.push(ia, ib, ic);
+            }
+          }
+          if (leftMirrorTris.length > 0) {
+            const lmGeo = applyPlanarUVs(
+              trackGeo(buildSubGeometry(data, srcGeo, leftMirrorTris, 0, 0, STEER_Z)),
+              { flipU: false },
+            );
+            steerPartsGroup.add(new THREE.Mesh(lmGeo, mirrorGlassMat));
+          }
+          if (rightMirrorTris.length > 0) {
+            const rmGeo = applyPlanarUVs(
+              trackGeo(buildSubGeometry(data, srcGeo, rightMirrorTris, 0, 0, STEER_Z)),
+              { flipU: false },
+            );
+            steerPartsGroup.add(new THREE.Mesh(rmGeo, mirrorGlassMat));
+          }
+          if (bezelTris.length > 0) {
+            steerPartsGroup.add(
+              new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, bezelTris, 0, 0, STEER_Z)), activeMat),
+            );
+          }
+          return;
+        }
+
+        if (node.name === 'Mesh_34') {
+          // Move TMAX mirror housings/stalks on handlebars onto steeringGroup while keeping rear body trim static
+          const { find, comps } = findConnectedComponents(data, 1500);
+          for (const cb of comps.values()) {
+            const cy = (cb.minY + cb.maxY) * 0.5;
+            const cz = (cb.minZ + cb.maxZ) * 0.5;
+            if (cy > 1.06 && cz > 0.25 && cz < 0.44) {
+              cb.target = 3;
+            }
+          }
+          const bodyTris: number[] = [];
+          const steerTris: number[] = [];
+          for (let i = 0; i + 2 < data.triCount; i += 3) {
+            const ia = data.indexAttr ? data.indexAttr.getX(i) : i;
+            const ib = data.indexAttr ? data.indexAttr.getX(i + 1) : i + 1;
+            const ic = data.indexAttr ? data.indexAttr.getX(i + 2) : i + 2;
+            if (comps.get(find(ia))!.target === 3) steerTris.push(ia, ib, ic);
+            else bodyTris.push(ia, ib, ic);
+          }
+          if (bodyTris.length > 0) {
+            const bm = new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, bodyTris, 0, 0, 0)), activeMat);
+            bm.castShadow = true;
+            bm.receiveShadow = true;
+            bodyGroup.add(bm);
+          }
+          if (steerTris.length > 0) {
+            const sm = new THREE.Mesh(trackGeo(buildSubGeometry(data, srcGeo, steerTris, 0, 0, STEER_Z)), activeMat);
+            sm.castShadow = true;
+            sm.receiveShadow = true;
+            steerPartsGroup.add(sm);
+          }
+          return;
+        }
+
         if (steerWholeMeshes.has(node.name)) {
           const tris: number[] = [];
           allTris(tris);
@@ -562,8 +727,21 @@ export function buildYamahaTMax530(
     setMirrorTexture(texture: THREE.Texture | null) {
       if (texture) {
         mirrorGlassMat.map = texture;
-        mirrorGlassMat.needsUpdate = true;
+        mirrorGlassMat.emissiveMap = texture;
+        mirrorGlassMat.emissive.setHex(0xffffff);
+        mirrorGlassMat.emissiveIntensity = 0.85;
+        mirrorGlassMat.color.setHex(0x8fa6ba);
+        mirrorGlassMat.metalness = 0.25;
+        mirrorGlassMat.roughness = 0.06;
+      } else {
+        mirrorGlassMat.map = null;
+        mirrorGlassMat.emissiveMap = null;
+        mirrorGlassMat.emissiveIntensity = 0;
+        mirrorGlassMat.color.setHex(0xd9e8f5);
+        mirrorGlassMat.metalness = 0.95;
+        mirrorGlassMat.roughness = 0.04;
       }
+      mirrorGlassMat.needsUpdate = true;
     },
     setSpeedUnit(useMetric: boolean) {
       useMetricUnit = useMetric;

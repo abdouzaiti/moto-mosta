@@ -5,7 +5,7 @@ import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { BuiltMotorcycleRig } from './MotorcycleBuilder';
 import { applyFinishToClearCoat, cloneGlbScene, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
 import { buildMotorcycleLampRig } from './lampOptics';
-import { bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
+import { applyPlanarUVs, bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
 
 /**
  * Builds the 2014 Kawasaki Z1000 (Sugomi Generation 4) supernaked rig using /models/z1000.glb.
@@ -301,22 +301,12 @@ export function buildKawasakiZ1000(
   fRightHalo.position.set(-0.24, 0.88, 0.74 - STEER_Z);
   steeringGroup.add(fRightHalo);
 
-  // Dynamic Rearview Mirror Surfaces (turn WITH the handlebars!)
-  const leftMirrorMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.1, 0.06)), mirrorGlassMat);
-  leftMirrorMesh.position.set(0.34, 1.064, 0.354 - STEER_Z);
-  leftMirrorMesh.rotation.set(-0.12, Math.PI - 0.28, 0.08);
-  steeringGroup.add(leftMirrorMesh);
-
-  const rightMirrorMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.1, 0.06)), mirrorGlassMat);
-  rightMirrorMesh.position.set(-0.32, 1.064, 0.364 - STEER_Z);
-  rightMirrorMesh.rotation.set(-0.12, Math.PI + 0.28, -0.08);
-  steeringGroup.add(rightMirrorMesh);
-
   // --- Authentic 2014 Kawasaki Z1000 Dual-Tier Sugomi Cockpit Display ---
+  // Sized & angled flush onto the real z1000.glb gauge pod face (turns WITH handlebars!)
   const maxAniso = isSoftwareGl ? 2 : 8;
   const tftCanvas = document.createElement('canvas');
   tftCanvas.width = 512;
-  tftCanvas.height = 256;
+  tftCanvas.height = 192;
   const tftCtx = tftCanvas.getContext('2d')!;
   const tftTex = trackTex(new THREE.CanvasTexture(tftCanvas));
   tftTex.colorSpace = THREE.SRGBColorSpace;
@@ -325,13 +315,18 @@ export function buildKawasakiZ1000(
   const tftScreenMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: tftTex,
+      transparent: true,
+      alphaTest: 0.05,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
-  // Curved Sugomi display housing flush over the upper fork clamp (turns WITH handlebars!)
-  const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.176, 0.088)), tftScreenMat);
-  tftScreenMesh.position.set(0, 1.035, 0.468 - STEER_Z);
-  tftScreenMesh.rotation.set(0.52, Math.PI, 0);
+  const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.124, 0.046)), tftScreenMat);
+  tftScreenMesh.position.set(0, 1.0715, 0.4495 - STEER_Z);
+  tftScreenMesh.rotation.set(0.34, Math.PI, 0);
+  tftScreenMesh.renderOrder = 2;
   steeringGroup.add(tftScreenMesh);
 
   let useMetricUnit = true;
@@ -339,151 +334,134 @@ export function buildKawasakiZ1000(
 
   const drawZ1000SugomiCluster = (state: MotorcyclePhysicsState) => {
     const ctx = tftCtx;
-    // Deep dark background with subtle amber backlight glow
-    ctx.fillStyle = '#080a0e';
-    ctx.fillRect(0, 0, 512, 256);
+    ctx.clearRect(0, 0, 512, 192);
 
-    // Bezel border
-    ctx.strokeStyle = '#272d38';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(8, 8, 496, 240);
+    ctx.save();
+    // Clip to authentic tapered octagonal/arched 2014 Z1000 Sugomi housing silhouette
+    ctx.beginPath();
+    ctx.moveTo(86, 18);
+    ctx.quadraticCurveTo(256, 2, 426, 18);
+    ctx.lineTo(504, 62);
+    ctx.lineTo(486, 128);
+    ctx.lineTo(392, 184);
+    ctx.lineTo(120, 184);
+    ctx.lineTo(26, 128);
+    ctx.lineTo(8, 62);
+    ctx.closePath();
+    ctx.clip();
 
-    // Header branding: KAWASAKI Z1000 SUGOMI
-    ctx.fillStyle = '#16a34a';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('KAWASAKI', 22, 30);
+    // Deep Sugomi dark smoke LCD backdrop
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, 512, 192);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('Z1000 SUGOMI', 124, 30);
+    // Metallic dark outer trim stroke
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
-    // ABS and ECO status badges
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(360, 14, 52, 20);
-    ctx.fillStyle = '#0a0d14';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('ABS', 386, 28);
-
-    const isEco = state.rpm > 1500 && state.rpm < 6000 && state.throttleApplied < 0.35;
-    ctx.fillStyle = isEco ? '#22c55e' : 'rgba(100, 116, 139, 0.22)';
-    ctx.fillRect(422, 14, 68, 20);
-    ctx.fillStyle = isEco ? '#052e16' : 'rgba(255, 255, 255, 0.3)';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillText('ECO RIDE', 456, 28);
-
-    // --- Tier 1: Sweeping Upper LED Tachometer Arc (4,000 to 11,250 RPM Redline) ---
-    const totalUpperLeds = 28;
+    // --- Tier 1: Sweeping Upper LED Bar-Graph Tachometer (4,000 to 12,000 RPM) ---
+    const totalUpperLeds = 24;
     const rpmFracUpper = Math.min(1, Math.max(0, (state.rpm - 4000) / (spec.maxRpm - 4000)));
     const litUpper = state.rpm < 4000 ? 0 : Math.round(rpmFracUpper * totalUpperLeds);
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'bold 11px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('x1000 r/min', 22, 48);
-
     for (let i = 0; i < totalUpperLeds; i += 1) {
-      const bx = 22 + i * 16.7;
-      const isRedline = i >= 23; // >= 10,500 RPM
-      const isWarning = i >= 18; // >= 9,000 RPM
+      const t = i / (totalUpperLeds - 1);
+      const bx = 72 + t * 360;
+      const archY = 24 - Math.sin(t * Math.PI) * 10;
+      const isRedline = i >= 20;
+      const isWarning = i >= 16;
       const isActive = i < litUpper;
 
-      if (!isActive) {
-        ctx.fillStyle = 'rgba(71, 85, 105, 0.16)';
-      } else if (isRedline) {
-        ctx.fillStyle = '#ef4444'; // Bright Red
-      } else if (isWarning) {
-        ctx.fillStyle = '#f97316'; // Vivid Orange
-      } else {
-        ctx.fillStyle = '#f8fafc'; // Crisp White LED
-      }
-      ctx.fillRect(bx, 52, 12.5, 16);
+      ctx.fillStyle = !isActive
+        ? 'rgba(148, 163, 184, 0.16)'
+        : isRedline
+          ? '#ef4444'
+          : isWarning
+            ? '#f97316'
+            : '#f8fafc';
+      ctx.fillRect(bx - 5, archY, 10, 14);
     }
 
-    // RPM scale numeric labels
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '9px monospace';
+    // RPM numbers along arc (4, 6, 8, 10, 12)
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     for (let num = 4; num <= 12; num += 2) {
-      const ledIdx = Math.round(((num * 1000 - 4000) / (12000 - 4000)) * (totalUpperLeds - 1));
-      const lx = 22 + ledIdx * 16.7 + 6;
-      ctx.fillText(String(num), lx, 80);
+      const t = (num - 4) / 8;
+      const lx = 72 + t * 360;
+      const ly = 50 - Math.sin(t * Math.PI) * 8;
+      ctx.fillText(String(num), lx, ly);
     }
 
-    // --- Tier 2: Lower LCD Tachometer (0 to 4,000 RPM) ---
+    // --- Tier 2: Lower amber-lit LCD panel (0-4000 RPM bar + Speedo + Gear) ---
     const lowerBars = 8;
     const lowerFrac = Math.min(1, Math.max(0, state.rpm / 4000));
     const litLower = Math.round(lowerFrac * lowerBars);
     for (let i = 0; i < lowerBars; i += 1) {
-      const bx = 22 + i * 16.7;
-      ctx.fillStyle = i < litLower ? '#38bdf8' : 'rgba(71, 85, 105, 0.18)';
-      ctx.fillRect(bx, 84, 12.5, 6);
+      ctx.fillStyle = i < litLower ? '#f59e0b' : 'rgba(148, 163, 184, 0.16)';
+      ctx.fillRect(46 + i * 16, 62, 12, 7);
     }
 
-    // --- Digital Speedometer (Center/Left) ---
-    const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 88px monospace';
+    // Brand label
+    ctx.fillStyle = '#22c55e';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(String(speedVal).padStart(3, '0'), 22, 178);
+    ctx.fillText('Z1000', 46, 86);
+
+    // Digital Speedometer
+    const speedVal = Math.round(state.speedMs * (useMetricUnit ? 3.6 : 2.23694));
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 64px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(speedVal).padStart(3, '0'), 246, 134);
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', 198, 178);
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(useMetricUnit ? 'km/h' : 'mph', 316, 134);
 
-    // --- Gear Indicator (Large Right Box) ---
+    // Gear Indicator box on right side
     const isStationary = state.speedMs < 0.4 && state.throttleApplied < 0.05;
     const gearLabel = isStationary ? 'N' : String(state.gear);
     ctx.fillStyle = gearLabel === 'N' ? '#10b981' : '#1e293b';
-    ctx.fillRect(392, 98, 96, 96);
+    ctx.fillRect(386, 70, 68, 68);
     ctx.fillStyle = gearLabel === 'N' ? '#042f1a' : '#ffffff';
-    ctx.font = 'bold 72px monospace';
+    ctx.font = 'bold 50px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(gearLabel, 440, 172);
+    ctx.fillText(gearLabel, 420, 122);
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('GEAR', 440, 114);
-
-    // --- Bottom Bar: Lean Angle, Fuel Bar & Turn Signals ---
+    // Left badge: ABS / ECO + Lean angle
     const leanDeg = Math.round(Math.abs((state.leanAngle * 180) / Math.PI));
     const leanDir = state.leanAngle > 0.04 ? 'R' : state.leanAngle < -0.04 ? 'L' : '';
     ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 18px monospace';
+    ctx.font = 'bold 14px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`LEAN ${leanDeg}° ${leanDir}`, 22, 230);
+    ctx.fillText(`LEAN ${leanDeg}°${leanDir}`, 46, 130);
 
-    // Fuel 6-segment bar
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText('FUEL', 188, 218);
+    // Bottom status bar: Fuel + Turn signals + Beam
     const fuelSegments = 6;
     const litFuel = Math.round((state.fuelPercent / 100) * fuelSegments);
     for (let f = 0; f < fuelSegments; f += 1) {
-      const fx = 188 + f * 18;
-      const isLow = f < 2;
-      ctx.fillStyle = f < litFuel ? (isLow ? '#ef4444' : '#22c55e') : 'rgba(51, 65, 85, 0.4)';
-      ctx.fillRect(fx, 222, 14, 10);
+      ctx.fillStyle = f < litFuel ? (f < 2 ? '#ef4444' : '#f59e0b') : 'rgba(71, 85, 105, 0.35)';
+      ctx.fillRect(142 + f * 18, 156, 14, 9);
     }
 
-    // Turn Signal Indicators
     const leftOn = state.turnSignalLit && (state.turnSignal === 'left' || state.turnSignal === 'hazard');
     const rightOn = state.turnSignalLit && (state.turnSignal === 'right' || state.turnSignal === 'hazard');
-    ctx.fillStyle = leftOn ? '#22c55e' : 'rgba(71, 85, 105, 0.22)';
-    ctx.font = 'bold 24px sans-serif';
+    ctx.fillStyle = leftOn ? '#22c55e' : 'rgba(100, 116, 139, 0.25)';
+    ctx.font = 'bold 18px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('◀', 345, 232);
-
-    ctx.fillStyle = rightOn ? '#22c55e' : 'rgba(71, 85, 105, 0.22)';
-    ctx.fillText('▶', 472, 232);
+    ctx.fillText('◀', 284, 166);
+    ctx.fillStyle = rightOn ? '#22c55e' : 'rgba(100, 116, 139, 0.25)';
+    ctx.fillText('▶', 370, 166);
 
     if (currentHeadlightMode !== 'off') {
       ctx.fillStyle = currentHeadlightMode === 'high' ? '#38bdf8' : '#22c55e';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(currentHeadlightMode === 'high' ? 'HI' : 'LO', 408, 230);
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(currentHeadlightMode === 'high' ? 'HI' : 'LO', 327, 165);
     }
 
+    ctx.restore();
     tftTex.needsUpdate = true;
   };
 
@@ -594,6 +572,7 @@ export function buildKawasakiZ1000(
         const frontTris: number[] = [];
         const rearTris: number[] = [];
         const steerTris: number[] = [];
+        const mirrorTris: number[] = [];
 
         if (node.name === 'defaultMaterial_10') {
           // Real Sugomi twin headlight glass (`vidrio`) turns WITH the fork-mounted cowl
@@ -607,8 +586,9 @@ export function buildKawasakiZ1000(
         } else {
           // Weld UV seams (0.5mm spatial grid) so every wheel AND steering component moves as a whole unbroken unit.
           const { find, comps } = findConnectedComponents(data, 2000);
+          const mirrorCompRoots = new Set<number>();
 
-          for (const cb of comps.values()) {
+          for (const [compRoot, cb] of comps.entries()) {
             const cx = (cb.minX + cb.maxX) * 0.5;
             const cy = (cb.minY + cb.maxY) * 0.5;
             const cz = (cb.minZ + cb.maxZ) * 0.5;
@@ -635,6 +615,18 @@ export function buildKawasakiZ1000(
               if (dR < 0.02 && maxSz > 0.12 && ax < 0.085) cb.target = 2;
               else if (dR > 0.075 && dR < 0.105 && cx < -0.060 && cx > -0.078 && maxSz < 0.03) cb.target = 2;
               else if (dR > 0.050 && dR < 0.078 && cx > 0.065 && cx < 0.085 && maxSz < 0.03) cb.target = 2;
+              else if (
+                cb.minX > 0.315 &&
+                cb.maxX < 0.42 &&
+                cb.minY > 0.95 &&
+                cb.maxY < 1.055 &&
+                cb.minZ > 0.288 &&
+                cb.maxZ < 0.315
+              ) {
+                // Real bar-end mirror glass lens in z1000.glb
+                cb.target = 3;
+                mirrorCompRoots.add(compRoot);
+              }
             }
 
             // 2. Steering assembly ("guidon", mirrors, levers, triple clamps, forks, calipers, front fender & Sugomi cowl)
@@ -652,7 +644,12 @@ export function buildKawasakiZ1000(
             const ia = indexAttr ? indexAttr.getX(i) : i;
             const ib = indexAttr ? indexAttr.getX(i + 1) : i + 1;
             const ic = indexAttr ? indexAttr.getX(i + 2) : i + 2;
-            const cls = comps.get(find(ia))!.target;
+            const rootId = find(ia);
+            if (mirrorCompRoots.has(rootId)) {
+              mirrorTris.push(ia, ib, ic);
+              continue;
+            }
+            const cls = comps.get(rootId)!.target;
             if (cls === 1) frontTris.push(ia, ib, ic);
             else if (cls === 2) rearTris.push(ia, ib, ic);
             else if (cls === 3) steerTris.push(ia, ib, ic);
@@ -677,6 +674,14 @@ export function buildKawasakiZ1000(
           sm.castShadow = matName !== 'vidrio';
           sm.receiveShadow = matName !== 'vidrio';
           steerPartsGroup.add(sm);
+        }
+        if (mirrorTris.length > 0) {
+          const mirrorGeo = applyPlanarUVs(
+            trackGeo(buildSubGeometry(data, srcGeo, mirrorTris, 0, 0, STEER_Z)),
+            { flipU: false },
+          );
+          const mm = new THREE.Mesh(mirrorGeo, mirrorGlassMat);
+          steerPartsGroup.add(mm);
         }
         if (frontTris.length > 0) {
           const fm = new THREE.Mesh(
@@ -723,8 +728,21 @@ export function buildKawasakiZ1000(
     setMirrorTexture(texture: THREE.Texture | null) {
       if (texture) {
         mirrorGlassMat.map = texture;
-        mirrorGlassMat.needsUpdate = true;
+        mirrorGlassMat.emissiveMap = texture;
+        mirrorGlassMat.emissive.setHex(0xffffff);
+        mirrorGlassMat.emissiveIntensity = 0.85;
+        mirrorGlassMat.color.setHex(0x8fa6ba);
+        mirrorGlassMat.metalness = 0.25;
+        mirrorGlassMat.roughness = 0.06;
+      } else {
+        mirrorGlassMat.map = null;
+        mirrorGlassMat.emissiveMap = null;
+        mirrorGlassMat.emissiveIntensity = 0;
+        mirrorGlassMat.color.setHex(0xd9e8f5);
+        mirrorGlassMat.metalness = 0.95;
+        mirrorGlassMat.roughness = 0.04;
       }
+      mirrorGlassMat.needsUpdate = true;
     },
     setSpeedUnit(useMetric: boolean) {
       useMetricUnit = useMetric;

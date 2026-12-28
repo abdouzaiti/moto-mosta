@@ -5,7 +5,7 @@ import type { MotorcyclePhysicsState } from '../physics/MotorcycleController';
 import type { BuiltMotorcycleRig } from './MotorcycleBuilder';
 import { cloneGlbScene, disposeGlbMaterials, loadGlbTemplate, upgradeStandardToPhysical } from './glbLoader';
 import { buildMotorcycleLampRig } from './lampOptics';
-import { bakeMeshAttributes, buildSubGeometry } from './meshSplit';
+import { applyPlanarUVs, bakeMeshAttributes, buildSubGeometry, findConnectedComponents } from './meshSplit';
 
 /**
  * Loads the sculpted BMW M 1000 RR GLB asset (/models/m1000rr.glb — single merged mesh),
@@ -172,10 +172,6 @@ export function buildBmwM1000RR(
       toneMapped: false,
     }),
   );
-  const tftScreenMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.178, 0.088)), tftScreenMat);
-  tftScreenMesh.position.set(0, 1.005, 0.588);
-  tftScreenMesh.rotation.set(0.56, Math.PI, 0);
-  chassisGroup.add(tftScreenMesh);
 
   let useMetricUnit = true;
   let tftCounter = 0;
@@ -373,10 +369,30 @@ export function buildBmwM1000RR(
         if (!data) return;
 
         const { bakedPos, indexAttr, triCount } = data;
+        const { find, comps } = findConnectedComponents(data, 2000);
+        let tftCompRoot: number | null = null;
+        for (const [compRoot, cb] of comps.entries()) {
+          if (
+            cb.tris === 48 &&
+            cb.minX < -0.08 &&
+            cb.maxX > 0.08 &&
+            cb.minY > 0.915 &&
+            cb.maxY < 1.02 &&
+            cb.minZ > 0.565 &&
+            cb.maxZ < 0.635
+          ) {
+            tftCompRoot = compRoot;
+            break;
+          }
+        }
+
         const bodyTris: number[] = [];
         const frontTris: number[] = [];
         const rearTris: number[] = [];
         const steerTris: number[] = [];
+        const tftTris: number[] = [];
+        const leftMirrorTris: number[] = [];
+        const rightMirrorTris: number[] = [];
 
         for (let i = 0; i + 2 < triCount; i += 3) {
           const ia = indexAttr ? indexAttr.getX(i) : i;
@@ -398,17 +414,37 @@ export function buildBmwM1000RR(
           const cz = (az + bz + czv) / 3;
           const absX = Math.abs(cx);
 
+          tmpA.set(ax, ay, az);
+          tmpB.set(bx, by, bz);
+          tmpC.set(cxv, cyv, czv);
+          e1.subVectors(tmpB, tmpA);
+          e2.subVectors(tmpC, tmpA);
+          fn.crossVectors(e1, e2).normalize();
+
           // Collect real twin recessed headlight lens faces (flanking central ram-air duct)
-          if (absX >= 0.056 && absX <= 0.192 && cy >= 0.752 && cy <= 0.865 && cz >= 0.728) {
-            tmpA.set(ax, ay, az);
-            tmpB.set(bx, by, bz);
-            tmpC.set(cxv, cyv, czv);
-            e1.subVectors(tmpB, tmpA);
-            e2.subVectors(tmpC, tmpA);
-            fn.crossVectors(e1, e2).normalize();
-            if (fn.z >= 0.42) {
-              glowPos.push(ax, ay, az + 0.0015, bx, by, bz + 0.0015, cxv, cyv, czv + 0.0015);
-            }
+          if (absX >= 0.056 && absX <= 0.192 && cy >= 0.752 && cy <= 0.865 && cz >= 0.728 && fn.z >= 0.42) {
+            glowPos.push(ax, ay, az + 0.0015, bx, by, bz + 0.0015, cxv, cyv, czv + 0.0015);
+          }
+
+          // Real BMW fairing mirror glass faces (19 tris per side inside housings)
+          if (
+            absX >= 0.295 &&
+            absX <= 0.442 &&
+            cy >= 1.050 &&
+            cy <= 1.150 &&
+            cz >= 0.495 &&
+            cz <= 0.540 &&
+            fn.z <= -0.75
+          ) {
+            if (cx > 0) leftMirrorTris.push(ia, ib, ic);
+            else rightMirrorTris.push(ia, ib, ic);
+            continue;
+          }
+
+          // Real BMW 6.5" TFT display panel triangles
+          if (tftCompRoot !== null && find(ia) === tftCompRoot) {
+            tftTris.push(ia, ib, ic);
+            continue;
           }
 
           const rf = Math.hypot(cy - frontAxleY, cz - frontAxleZ);
@@ -443,6 +479,29 @@ export function buildBmwM1000RR(
           bm.castShadow = true;
           bm.receiveShadow = true;
           bodyGroup.add(bm);
+        }
+        if (tftTris.length > 0) {
+          const tftGeo = applyPlanarUVs(
+            trackGeo(buildSubGeometry(data, srcGeo, tftTris, 0, 0, 0)),
+            { flipU: true, tiltPitchRad: 0.5786 },
+          );
+          const tm = new THREE.Mesh(tftGeo, tftScreenMat);
+          tm.renderOrder = 2;
+          bodyGroup.add(tm);
+        }
+        if (leftMirrorTris.length > 0) {
+          const lmGeo = applyPlanarUVs(
+            trackGeo(buildSubGeometry(data, srcGeo, leftMirrorTris, 0, 0, 0)),
+            { flipU: false },
+          );
+          bodyGroup.add(new THREE.Mesh(lmGeo, mirrorGlassMat));
+        }
+        if (rightMirrorTris.length > 0) {
+          const rmGeo = applyPlanarUVs(
+            trackGeo(buildSubGeometry(data, srcGeo, rightMirrorTris, 0, 0, 0)),
+            { flipU: false },
+          );
+          bodyGroup.add(new THREE.Mesh(rmGeo, mirrorGlassMat));
         }
         if (steerTris.length > 0) {
           const sm = new THREE.Mesh(
