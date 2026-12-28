@@ -4,6 +4,7 @@ import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
 import { buildCoastalLinkRoad, type CoastalLinkAssets } from './CoastalLinkRoad';
 import { buildNaftalGasStations, type NaftalStationAssets } from './NaftalGasStation';
+import { createFoliageAssetPack, type FoliageAssetPack, type FoliageBikeSnapshot } from './FoliageSystem';
 import type { RoadNetwork } from './RoadNetwork';
 import { buildSablettesBeach, type SablettesBeachAssets } from './SablettesBeach';
 import { buildSalamandreCorniche, type SalamandreCornicheAssets } from './SalamandreCorniche';
@@ -18,6 +19,7 @@ export class WorldObjects {
   private readonly materials: THREE.Material[] = [];
   private readonly nightEmissiveMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly nightPointLights: THREE.PointLight[] = [];
+  private readonly foliagePack: FoliageAssetPack;
   private naftalStations: NaftalStationAssets | null = null;
   private salamandreCorniche: SalamandreCornicheAssets | null = null;
   private coastalLinkRoad: CoastalLinkAssets | null = null;
@@ -33,6 +35,7 @@ export class WorldObjects {
     rapier: RapierPhysicsWorld,
   ) {
     this.group.name = 'MediterraneanWorldObjects';
+    this.foliagePack = createFoliageAssetPack(8);
 
     this.buildViaductBridge(roadNetwork, textures, rapier);
     this.buildMountainTunnel(roadNetwork, textures, rapier);
@@ -45,6 +48,7 @@ export class WorldObjects {
     this.buildRoadsideGuardrailsAndSigns(roadNetwork);
     this.buildMediterraneanForestsAndRocks(roadNetwork, terrain);
     this.buildCoastalPalmTrees(roadNetwork, terrain);
+    this.buildHillsideAndRoadsideGrass(roadNetwork, terrain);
   }
 
   private buildSalamandreWaterfront(
@@ -53,7 +57,14 @@ export class WorldObjects {
     textures: ProceduralTexturePack,
     rapier: RapierPhysicsWorld,
   ): void {
-    const built = buildSalamandreCorniche(roadNetwork, terrain, textures, rapier, 8);
+    const built = buildSalamandreCorniche(
+      roadNetwork,
+      terrain,
+      textures,
+      rapier,
+      this.foliagePack,
+      8,
+    );
     this.salamandreCorniche = built;
     this.group.add(built.group);
     this.nightEmissiveMaterials.push(...built.nightEmissives);
@@ -66,7 +77,14 @@ export class WorldObjects {
     textures: ProceduralTexturePack,
     rapier: RapierPhysicsWorld,
   ): void {
-    const built = buildCoastalLinkRoad(roadNetwork, terrain, textures, rapier, 8);
+    const built = buildCoastalLinkRoad(
+      roadNetwork,
+      terrain,
+      textures,
+      rapier,
+      this.foliagePack,
+      8,
+    );
     this.coastalLinkRoad = built;
     this.interactiveBookTarget = built.interactiveBookTarget;
     this.interactiveBookWorldPos = built.interactiveBookWorldPos;
@@ -81,7 +99,14 @@ export class WorldObjects {
     textures: ProceduralTexturePack,
     rapier: RapierPhysicsWorld,
   ): void {
-    const built = buildSablettesBeach(roadNetwork, terrain, textures, rapier, 8);
+    const built = buildSablettesBeach(
+      roadNetwork,
+      terrain,
+      textures,
+      rapier,
+      this.foliagePack,
+      8,
+    );
     this.sablettesBeach = built;
     this.group.add(built.group);
     this.nightEmissiveMaterials.push(...built.nightEmissives);
@@ -710,36 +735,21 @@ export class WorldObjects {
     }
   }
 
-  // --- 8. Dense GPU-Instanced Mediterranean Cypresses & Umbrella Pines ---
+  // --- 8. Dense GPU-Instanced Realistic Mediterranean Cypresses & Umbrella Pines ---
   private buildMediterraneanForestsAndRocks(
     roadNetwork: RoadNetwork,
     terrain: TerrainSystem,
   ): void {
     const rand = createSeededRandom(314159);
 
-    // Multi-part Mediterranean Tree Geometries:
-    // A. Slender Tuscan Cypress (trunk + tapered foliage column)
-    const cypressTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.28, 3.2, 14));
-    cypressTrunkGeo.translate(0, 1.6, 0);
-    const cypressCrownGeo = this.trackGeo(new THREE.ConeGeometry(1.35, 11.5, 20));
-    cypressCrownGeo.translate(0, 7.6, 0);
+    // Multi-part Photorealistic Botanical Tree Geometries (textured bark + layered wind-animated foliage sprays)
+    const cypress = this.foliagePack.createCypressGeometries();
+    const cypressTrunkGeo = this.trackGeo(cypress.trunkGeo);
+    const cypressCrownGeo = this.trackGeo(cypress.crownGeo);
 
-    // B. Mediterranean Umbrella Pine / Olive Tree (trunk + sculpted broad canopy dome)
-    const pineTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.42, 6.2, 16));
-    pineTrunkGeo.translate(0, 3.1, 0);
-    const pineCrownGeo = this.trackGeo(new THREE.DodecahedronGeometry(3.4, 3));
-    pineCrownGeo.scale(1.25, 0.56, 1.25);
-    pineCrownGeo.translate(0, 7.1, 0);
-
-    const trunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.94 }),
-    );
-    const cypressLeafMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x2f4f2f, roughness: 0.86 }),
-    );
-    const pineLeafMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x436634, roughness: 0.85 }),
-    );
+    const pine = this.foliagePack.createPineGeometries();
+    const pineTrunkGeo = this.trackGeo(pine.trunkGeo);
+    const pineCrownGeo = this.trackGeo(pine.crownGeo);
 
     const cypressTransforms: { matrix: THREE.Matrix4; color: THREE.Color }[] = [];
     const pineTransforms: { matrix: THREE.Matrix4; color: THREE.Color }[] = [];
@@ -778,10 +788,10 @@ export class WorldObjects {
 
       const roll = rand();
       if (roll < 0.48 && cypressTransforms.length < 440) {
-        baseCypressColor.setHSL(0.31 + (rand() - 0.5) * 0.04, 0.34, 0.22 + rand() * 0.09);
+        baseCypressColor.setHSL(0.3 + (rand() - 0.5) * 0.04, 0.16, 0.84 + rand() * 0.18);
         cypressTransforms.push({ matrix: dummy.matrix.clone(), color: baseCypressColor.clone() });
       } else if (pineTransforms.length < 460) {
-        basePineColor.setHSL(0.28 + (rand() - 0.5) * 0.06, 0.36, 0.28 + rand() * 0.11);
+        basePineColor.setHSL(0.27 + (rand() - 0.5) * 0.06, 0.18, 0.84 + rand() * 0.2);
         pineTransforms.push({ matrix: dummy.matrix.clone(), color: basePineColor.clone() });
       }
     }
@@ -792,6 +802,7 @@ export class WorldObjects {
       items: { matrix: THREE.Matrix4; color: THREE.Color }[],
       tintColor: boolean,
       castShadow: boolean,
+      customDepthMat?: THREE.Material,
     ) => {
       if (items.length === 0) return;
       const im = new THREE.InstancedMesh(geo, mat, items.length);
@@ -804,114 +815,60 @@ export class WorldObjects {
       im.computeBoundingSphere();
       im.castShadow = castShadow;
       im.receiveShadow = true;
+      if (customDepthMat) im.customDepthMaterial = customDepthMat;
       this.group.add(im);
       this.foliageEntries.push({ mesh: im, maxCount: items.length });
     };
 
-    buildInstancedGroup(cypressTrunkGeo, trunkMat, cypressTransforms, false, false);
-    buildInstancedGroup(cypressCrownGeo, cypressLeafMat, cypressTransforms, true, true);
+    buildInstancedGroup(
+      cypressTrunkGeo,
+      this.foliagePack.materials.cypressBarkMat,
+      cypressTransforms,
+      false,
+      false,
+    );
+    buildInstancedGroup(
+      cypressCrownGeo,
+      this.foliagePack.materials.cypressLeafMat,
+      cypressTransforms,
+      true,
+      true,
+      this.foliagePack.materials.cypressDepthMat,
+    );
 
-    buildInstancedGroup(pineTrunkGeo, trunkMat, pineTransforms, false, false);
-    buildInstancedGroup(pineCrownGeo, pineLeafMat, pineTransforms, true, true);
+    buildInstancedGroup(
+      pineTrunkGeo,
+      this.foliagePack.materials.pineBarkMat,
+      pineTransforms,
+      false,
+      false,
+    );
+    buildInstancedGroup(
+      pineCrownGeo,
+      this.foliagePack.materials.pineLeafMat,
+      pineTransforms,
+      true,
+      true,
+      this.foliagePack.materials.pineDepthMat,
+    );
   }
 
-  // --- 9. GTA 5 / GTA 6 Iconic Coastal Palm Trees lining Costa Azzurra & Porto Bianco ---
+  // --- 9. Feathered Coastal Palm Trees lining Costa Azzurra & Porto Bianco ---
   private buildCoastalPalmTrees(roadNetwork: RoadNetwork, terrain: TerrainSystem): void {
     const rand = createSeededRandom(551923);
 
-    // Build curved tapered palm trunk via CatmullRomCurve3 + TubeGeometry
-    const trunkCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.28, 3.4, 0.14),
-      new THREE.Vector3(0.72, 7.0, 0.25),
-      new THREE.Vector3(1.18, 10.4, 0.32),
-    ]);
-    const trunkGeo = this.trackGeo(new THREE.TubeGeometry(trunkCurve, 24, 0.28, 16, false));
-    // Taper trunk smoothly toward crown
-    const tPos = trunkGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < tPos.count; i++) {
-      const y = tPos.getY(i);
-      const frac = Math.min(Math.max(y / 10.4, 0), 1);
-      const center = trunkCurve.getPoint(frac);
-      const taper = 1.25 - frac * 0.62;
-      tPos.setX(i, center.x + (tPos.getX(i) - center.x) * taper);
-      tPos.setZ(i, center.z + (tPos.getZ(i) - center.z) * taper);
-    }
-    trunkGeo.computeVertexNormals();
-
-    // Build merged arching palm frond crown (10 curved drooping tropical fronds)
-    const crownTop = new THREE.Vector3(1.18, 10.35, 0.32);
-    const frondPositions: number[] = [];
-    const frondNormals: number[] = [];
-    const frondIndices: number[] = [];
-    let vertOffset = 0;
-
-    const addFrond = (angle: number, length: number, droop: number, lift: number, width: number) => {
-      const segs = 6;
-      const cosA = Math.cos(angle);
-      const sinA = Math.sin(angle);
-      const perpX = -sinA;
-      const perpZ = cosA;
-
-      for (let s = 0; s <= segs; s++) {
-        const t = s / segs;
-        const r = t * length;
-        const y = crownTop.y + Math.sin(t * Math.PI * 0.85) * lift - t * t * droop;
-        const cx = crownTop.x + cosA * r;
-        const cz = crownTop.z + sinA * r;
-        const halfW = Math.sin(t * Math.PI) * width * (1 - t * 0.28) + 0.04;
-        const vDip = halfW * 0.24;
-
-        // Left blade edge, center spine, right blade edge
-        frondPositions.push(
-          cx - perpX * halfW, y - vDip, cz - perpZ * halfW,
-          cx, y + 0.05, cz,
-          cx + perpX * halfW, y - vDip, cz + perpZ * halfW,
-        );
-        frondNormals.push(
-          -perpX * 0.25, 0.96, -perpZ * 0.25,
-          0, 1, 0,
-          perpX * 0.25, 0.96, perpZ * 0.25,
-        );
-
-        if (s < segs) {
-          const base = vertOffset + s * 3;
-          const next = base + 3;
-          frondIndices.push(
-            base, base + 1, next,
-            base + 1, next + 1, next,
-            base + 1, base + 2, next + 1,
-            base + 2, next + 2, next + 1,
-          );
-        }
-      }
-      vertOffset += (segs + 1) * 3;
-    };
-
-    // Lower drooping tier (6 long fronds) + upper sunlit tier (4 shorter arching fronds)
-    for (let f = 0; f < 6; f++) {
-      addFrond((f / 6) * Math.PI * 2 + 0.15, 4.3, 2.35, 1.35, 0.72);
-    }
-    for (let f = 0; f < 4; f++) {
-      addFrond((f / 4) * Math.PI * 2 + 0.55, 3.2, 0.95, 1.95, 0.58);
-    }
-
-    const frondGeo = this.trackGeo(new THREE.BufferGeometry());
-    frondGeo.setAttribute('position', new THREE.Float32BufferAttribute(frondPositions, 3));
-    frondGeo.setAttribute('normal', new THREE.Float32BufferAttribute(frondNormals, 3));
-    frondGeo.setIndex(frondIndices);
-    frondGeo.computeVertexNormals();
-
-    const palmTrunkMat = this.trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x7c644c, roughness: 0.94 }),
-    );
-    const palmFrondMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x3f6e2d,
-        roughness: 0.68,
-        side: THREE.DoubleSide,
-      }),
-    );
+    const coastalPalm = this.foliagePack.createPalmGeometries({
+      height: 10.4,
+      leanX: 1.18,
+      leanZ: 0.32,
+      baseRadius: 0.34,
+      topRadius: 0.18,
+      frondCount: 12,
+      frondLength: 4.35,
+      hasCollar: true,
+    });
+    const trunkGeo = this.trackGeo(coastalPalm.trunkGeo);
+    const frondGeo = this.trackGeo(coastalPalm.crownGeo);
 
     const palmMatrices: THREE.Matrix4[] = [];
     const palmColors: THREE.Color[] = [];
@@ -954,14 +911,22 @@ export class WorldObjects {
         dummy.updateMatrix();
         palmMatrices.push(dummy.matrix.clone());
 
-        cTmp.setHSL(0.26 + (rand() - 0.5) * 0.05, 0.44, 0.28 + rand() * 0.11);
+        cTmp.setHSL(0.26 + (rand() - 0.5) * 0.05, 0.18, 0.88 + rand() * 0.16);
         palmColors.push(cTmp.clone());
       }
     }
 
     if (palmMatrices.length > 0) {
-      const trunks = new THREE.InstancedMesh(trunkGeo, palmTrunkMat, palmMatrices.length);
-      const fronds = new THREE.InstancedMesh(frondGeo, palmFrondMat, palmMatrices.length);
+      const trunks = new THREE.InstancedMesh(
+        trunkGeo,
+        this.foliagePack.materials.palmBarkMat,
+        palmMatrices.length,
+      );
+      const fronds = new THREE.InstancedMesh(
+        frondGeo,
+        this.foliagePack.materials.palmFrondMat,
+        palmMatrices.length,
+      );
       palmMatrices.forEach((m, idx) => {
         trunks.setMatrixAt(idx, m);
         fronds.setMatrixAt(idx, m);
@@ -974,6 +939,7 @@ export class WorldObjects {
       fronds.computeBoundingSphere();
       trunks.castShadow = true;
       fronds.castShadow = true;
+      fronds.customDepthMaterial = this.foliagePack.materials.palmFrondDepthMat;
       trunks.receiveShadow = true;
       fronds.receiveShadow = true;
       this.group.add(trunks, fronds);
@@ -982,6 +948,128 @@ export class WorldObjects {
         { mesh: fronds, maxCount: palmMatrices.length },
       );
     }
+  }
+
+  // --- 10. Roadside & Hillside Mediterranean Grass ("عشب") & Coastal Shrubs ---
+  private buildHillsideAndRoadsideGrass(roadNetwork: RoadNetwork, terrain: TerrainSystem): void {
+    const rand = createSeededRandom(77319);
+    const grassGeo = this.trackGeo(this.foliagePack.createGrassTuftGeometry());
+    const shrubGeo = this.trackGeo(this.foliagePack.createShrubGeometry());
+
+    const grassMats: THREE.Matrix4[] = [];
+    const grassCols: THREE.Color[] = [];
+    const shrubMats: THREE.Matrix4[] = [];
+    const shrubCols: THREE.Color[] = [];
+    const dummy = new THREE.Object3D();
+    const colTmp = new THREE.Color();
+
+    // A. Dense roadside verges & rolling slopes along the Grand Loop & inland roads
+    const segs = roadNetwork.segments;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.isBridge || s.isTunnel) continue;
+      const mx = (s.ax + s.bx) * 0.5;
+      const mz = (s.az + s.bz) * 0.5;
+
+      // Skip urban Salamandre, Sablettes beachfront & Route Côtière meadow (handled by CoastalLinkRoad)
+      if (mx > -160 && mx < 108 && mz > 205) continue;
+      if (mx >= 96 && mx < 608 && mz > 136 && mz < 335) continue;
+      if (mx >= 575 && mz > -125 && mz < 230) continue;
+
+      const yaw = Math.atan2(s.bx - s.ax, s.bz - s.az);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+
+      const tuftsHere = 6;
+      for (let t = 0; t < tuftsHere; t++) {
+        const side = t % 2 === 0 ? -1 : 1;
+        const along = (rand() - 0.5) * 8;
+        const dist = s.halfWidth + 2.6 + Math.pow(rand(), 1.35) * 26;
+        const gx = mx + s.dirX * along + rx * side * dist;
+        const gz = mz + s.dirZ * along + rz * side * dist;
+
+        if (Math.hypot(gx - 538, gz - 48) < 76) continue;
+        if (Math.hypot(gx - 132, gz - 224) < 38) continue;
+        if (Math.hypot(gx + 242, gz + 31) < 38) continue;
+        if (Math.hypot(gx - 568, gz + 114) < 26) continue;
+
+        const rq = roadNetwork.queryRoad(gx, gz);
+        if (rq.distance < rq.halfWidth + 2.3) continue;
+
+        const gy = terrain.getHeight(gx, gz);
+        if (gy < 2.2) continue;
+
+        const sh = 0.8 + rand() * 1.1;
+        const sv = 0.72 + rand() * 0.88;
+        dummy.position.set(gx, gy - 0.06, gz);
+        dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+        dummy.scale.set(sh, sv, sh);
+        dummy.updateMatrix();
+        grassMats.push(dummy.matrix.clone());
+
+        colTmp.setHSL(0.24 + (rand() - 0.5) * 0.06, 0.16 + rand() * 0.12, 0.82 + rand() * 0.22);
+        grassCols.push(colTmp.clone());
+
+        if (t === 0 && rand() < 0.24 && shrubMats.length < 440 && dist > s.halfWidth + 4.4) {
+          const bs = 0.72 + rand() * 0.65;
+          dummy.position.set(gx, gy - 0.05, gz);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          dummy.scale.set(bs, bs * (0.75 + rand() * 0.35), bs);
+          dummy.updateMatrix();
+          shrubMats.push(dummy.matrix.clone());
+          colTmp.setHSL(0.24 + (rand() - 0.5) * 0.05, 0.18, 0.84 + rand() * 0.18);
+          shrubCols.push(colTmp.clone());
+        }
+      }
+    }
+
+    if (grassMats.length > 0) {
+      const grassIm = new THREE.InstancedMesh(
+        grassGeo,
+        this.foliagePack.materials.grassMat,
+        grassMats.length,
+      );
+      grassMats.forEach((m, idx) => {
+        grassIm.setMatrixAt(idx, m);
+        grassIm.setColorAt(idx, grassCols[idx]);
+      });
+      grassIm.instanceMatrix.needsUpdate = true;
+      if (grassIm.instanceColor) grassIm.instanceColor.needsUpdate = true;
+      grassIm.computeBoundingSphere();
+      grassIm.castShadow = false;
+      grassIm.receiveShadow = true;
+      this.group.add(grassIm);
+      this.foliageEntries.push({ mesh: grassIm, maxCount: grassMats.length });
+    }
+
+    if (shrubMats.length > 0) {
+      const shrubIm = new THREE.InstancedMesh(
+        shrubGeo,
+        this.foliagePack.materials.shrubMat,
+        shrubMats.length,
+      );
+      shrubMats.forEach((m, idx) => {
+        shrubIm.setMatrixAt(idx, m);
+        shrubIm.setColorAt(idx, shrubCols[idx]);
+      });
+      shrubIm.instanceMatrix.needsUpdate = true;
+      if (shrubIm.instanceColor) shrubIm.instanceColor.needsUpdate = true;
+      shrubIm.computeBoundingSphere();
+      shrubIm.castShadow = true;
+      shrubIm.customDepthMaterial = this.foliagePack.materials.shrubDepthMat;
+      shrubIm.receiveShadow = true;
+      this.group.add(shrubIm);
+      this.foliageEntries.push({ mesh: shrubIm, maxCount: shrubMats.length });
+    }
+  }
+
+  public updateFoliage(
+    dt: number,
+    elapsedTime: number,
+    weather: string,
+    bike?: FoliageBikeSnapshot,
+  ): void {
+    this.foliagePack.wind.update(dt, elapsedTime, weather, bike);
   }
 
   public setFoliageDensity(density: number): void {
@@ -1004,6 +1092,7 @@ export class WorldObjects {
     this.salamandreCorniche?.dispose();
     this.coastalLinkRoad?.dispose();
     this.sablettesBeach?.dispose();
+    this.foliagePack.dispose();
     this.geometries.forEach((g) => g.dispose());
     this.materials.forEach((m) => m.dispose());
   }

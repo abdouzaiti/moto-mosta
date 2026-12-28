@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSeededRandom, smoothstep } from '../../utils/math';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
+import type { FoliageAssetPack } from './FoliageSystem';
 import type { RoadNetwork } from './RoadNetwork';
 import type { TerrainSystem } from './TerrainSystem';
 
@@ -454,6 +455,7 @@ export function buildCoastalLinkRoad(
   terrain: TerrainSystem,
   textures: ProceduralTexturePack,
   rapier: RapierPhysicsWorld,
+  foliagePack: FoliageAssetPack,
   maxAnisotropy = 8,
 ): CoastalLinkAssets {
   const group = new THREE.Group();
@@ -601,6 +603,7 @@ export function buildCoastalLinkRoad(
     mats: THREE.Matrix4[],
     castShadow = false,
     colors?: THREE.Color[],
+    customDepthMat?: THREE.Material,
   ) => {
     if (mats.length === 0) return;
     const im = new THREE.InstancedMesh(geo, mat, mats.length);
@@ -613,6 +616,7 @@ export function buildCoastalLinkRoad(
     im.computeBoundingSphere();
     im.castShadow = castShadow;
     im.receiveShadow = true;
+    if (customDepthMat) im.customDepthMaterial = customDepthMat;
     group.add(im);
   };
 
@@ -1819,64 +1823,17 @@ export function buildCoastalLinkRoad(
   // 6. TREELESS LUSH GREEN GRASS MEADOW ("PETITE FORÊT DE GAZON, PAS DES ARBRES")
   // =========================================================================
   const buildTreelessGrassMeadow = () => {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const indices: number[] = [];
-    let vOff = 0;
-
-    const bladeCount = 5;
-    for (let b = 0; b < bladeCount; b++) {
-      const ang = (b / bladeCount) * Math.PI * 2 + 0.3;
-      const cosA = Math.cos(ang);
-      const sinA = Math.sin(ang);
-      const px = -sinA;
-      const pz = cosA;
-      const wBase = 0.24;
-      const hMid = 0.34;
-      const hTop = 0.62;
-      const lean = 0.22;
-
-      positions.push(
-        -px * wBase, 0, -pz * wBase,
-        px * wBase, 0, pz * wBase,
-        cosA * lean * 0.5 - px * (wBase * 0.65), hMid, sinA * lean * 0.5 - pz * (wBase * 0.65),
-        cosA * lean * 0.5 + px * (wBase * 0.65), hMid, sinA * lean * 0.5 + pz * (wBase * 0.65),
-        cosA * lean, hTop, sinA * lean,
-      );
-      for (let k = 0; k < 5; k++) normals.push(0, 1, 0);
-      indices.push(
-        vOff, vOff + 1, vOff + 2,
-        vOff + 1, vOff + 3, vOff + 2,
-        vOff + 2, vOff + 3, vOff + 4,
-      );
-      vOff += 5;
-    }
-
-    const grassTuftGeo = trackGeo(new THREE.BufferGeometry());
-    grassTuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    grassTuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    grassTuftGeo.setIndex(indices);
-    grassTuftGeo.computeVertexNormals();
-
-    const grassTuftMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.84,
-        metalness: 0.0,
-        side: THREE.DoubleSide,
-      }),
-    );
-
+    const grassTuftGeo = trackGeo(foliagePack.createGrassTuftGeometry());
     const gRand = createSeededRandom(27707);
     const grassMats: THREE.Matrix4[] = [];
     const grassCols: THREE.Color[] = [];
     const colTmp = new THREE.Color();
 
-    // Dense carpet of low green meadow grass blanketing the entire 555m inland hills (STRICTLY ZERO TREES!)
-    for (let i = 0; i < 3400; i++) {
+    // Dense carpet of photorealistic textured grass tufts blanketing the 555m inland meadow + verge (STRICTLY ZERO TREES!)
+    for (let i = 0; i < 5600; i++) {
       const d = gRand() * totalLen;
       const f = sampleFrameAtDist(frames, d);
-      const inlandDist = f.halfWidth + 5.2 + Math.pow(gRand(), 0.78) * 66;
+      const inlandDist = f.halfWidth + 4.4 + Math.pow(gRand(), 0.72) * 72;
       const gx = f.x - f.rx * inlandDist;
       const gz = f.z - f.rz * inlandDist;
 
@@ -1885,24 +1842,31 @@ export function buildCoastalLinkRoad(
       if (Math.hypot(gx - 132, gz - 224) < 38) continue;
       if (Math.hypot(gx - 604, gz - 192) < 34) continue;
       const rq = roadNetwork.queryRoad(gx, gz);
-      if (rq.distance < rq.halfWidth + 4.8) continue;
+      if (rq.distance < rq.halfWidth + 4.4) continue;
 
       const gy = terrain.getHeight(gx, gz);
       if (gy < 2.4) continue;
 
-      const sHoriz = 0.88 + gRand() * 1.18;
-      const sVert = 0.65 + gRand() * 0.92;
+      const sHoriz = 0.85 + gRand() * 1.15;
+      const sVert = 0.78 + gRand() * 0.95;
       dummy.position.set(gx, gy - 0.06, gz);
-      dummy.rotation.set((gRand() - 0.5) * 0.14, gRand() * Math.PI * 2, (gRand() - 0.5) * 0.14);
+      dummy.rotation.set((gRand() - 0.5) * 0.12, gRand() * Math.PI * 2, (gRand() - 0.5) * 0.12);
       dummy.scale.set(sHoriz, sVert, sHoriz);
       dummy.updateMatrix();
       grassMats.push(dummy.matrix.clone());
 
-      colTmp.setHSL(0.27 + (gRand() - 0.5) * 0.055, 0.48 + gRand() * 0.18, 0.27 + gRand() * 0.14);
+      // Bright subtle tint variations so botanical blade texture retains crisp sunlit contrast
+      colTmp.setHSL(0.24 + (gRand() - 0.5) * 0.06, 0.16 + gRand() * 0.12, 0.82 + gRand() * 0.24);
       grassCols.push(colTmp.clone());
     }
 
-    addInstanced(grassTuftGeo, grassTuftMat, grassMats, false, grassCols);
+    addInstanced(
+      grassTuftGeo,
+      foliagePack.materials.grassMat,
+      grassMats,
+      false,
+      grassCols,
+    );
   };
   buildTreelessGrassMeadow();
 

@@ -699,6 +699,7 @@ export class GameEngine {
       fogDensity: this.atmosphere.fog.density,
     });
     this.worldObjects.setNightFactor(this.atmosphere.nightFactor);
+    this.worldObjects.updateFoliage(dt, this.elapsedTime, this.settings.weather, s);
     this.renderer.toneMappingExposure = 1.12 - this.atmosphere.skyNightFactor * 0.28;
 
     this.weatherSystem.update(

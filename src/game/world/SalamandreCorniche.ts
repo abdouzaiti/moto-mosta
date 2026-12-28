@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSeededRandom } from '../../utils/math';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
+import type { FoliageAssetPack } from './FoliageSystem';
 import type { RoadNetwork } from './RoadNetwork';
 import type { TerrainSystem } from './TerrainSystem';
 
@@ -439,6 +440,7 @@ export function buildSalamandreCorniche(
   terrain: TerrainSystem,
   textures: ProceduralTexturePack,
   rapier: RapierPhysicsWorld,
+  foliagePack: FoliageAssetPack,
   maxAnisotropy = 8,
 ): SalamandreCornicheAssets {
   const group = new THREE.Group();
@@ -926,6 +928,7 @@ export function buildSalamandreCorniche(
       mats: THREE.Matrix4[],
       castShadow = false,
       colors?: THREE.Color[],
+      customDepthMat?: THREE.Material,
     ) => {
       if (mats.length === 0) return;
       const im = new THREE.InstancedMesh(geo, mat, mats.length);
@@ -938,6 +941,7 @@ export function buildSalamandreCorniche(
       im.computeBoundingSphere();
       im.castShadow = castShadow;
       im.receiveShadow = true;
+      if (customDepthMat) im.customDepthMaterial = customDepthMat;
       group.add(im);
     };
 
@@ -1118,66 +1122,26 @@ export function buildSalamandreCorniche(
     // =========================================================================
     // 6. TALL UPRIGHT MOSTAGANEM DATE PALM TREES IN SQUARE PROMENADE TREE PITS
     // =========================================================================
-    const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.6, 18));
-    palmTrunkGeo.translate(0, 4.3, 0);
-    const palmCollarGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.26, 0.65, 18));
-    palmCollarGeo.translate(0, 8.65, 0);
+    const datePalm = foliagePack.createPalmGeometries({
+      height: 8.65,
+      leanX: 0.14,
+      leanZ: 0.08,
+      baseRadius: 0.34,
+      topRadius: 0.21,
+      frondCount: 14,
+      frondLength: 3.75,
+      hasCollar: true,
+    });
+    const palmTrunkGeo = trackGeo(datePalm.trunkGeo);
+    const palmCrownGeo = trackGeo(datePalm.crownGeo);
     const treePitGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.08, 1.55));
-
-    // Build lush upright feathered date-palm crown (14 arching fronds in 2 tiers — exact match to image_309be1c2!)
-    const frondPos: number[] = [];
-    const frondNorm: number[] = [];
-    const frondIdx: number[] = [];
-    let vOff = 0;
-    const pushDateFrond = (angle: number, len: number, lift: number, droop: number, width: number) => {
-      const segs = 6;
-      const cA = Math.cos(angle);
-      const sA = Math.sin(angle);
-      const px = -sA;
-      const pz = cA;
-      for (let s = 0; s <= segs; s++) {
-        const t = s / segs;
-        const r = t * len;
-        const y = 8.9 + Math.sin(t * Math.PI * 0.78) * lift - t * t * droop;
-        const cx = cA * r;
-        const cz = sA * r;
-        const hw = Math.sin(t * Math.PI) * width * (1 - t * 0.25) + 0.03;
-        frondPos.push(
-          cx - px * hw, y - hw * 0.25, cz - pz * hw,
-          cx, y + 0.05, cz,
-          cx + px * hw, y - hw * 0.25, cz + pz * hw,
-        );
-        frondNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-        if (s < segs) {
-          const b = vOff + s * 3;
-          const nx = b + 3;
-          frondIdx.push(b, b + 1, nx, b + 1, nx + 1, nx, b + 1, b + 2, nx + 1, b + 2, nx + 2, nx + 1);
-        }
-      }
-      vOff += (segs + 1) * 3;
-    };
-    for (let k = 0; k < 8; k++) {
-      pushDateFrond((k / 8) * Math.PI * 2, 3.7, 1.5, 1.9, 0.56);
-    }
-    for (let k = 0; k < 6; k++) {
-      pushDateFrond((k / 6) * Math.PI * 2 + 0.4, 2.8, 2.45, 0.65, 0.46);
-    }
-
-    const palmCrownGeo = trackGeo(new THREE.BufferGeometry());
-    palmCrownGeo.setAttribute('position', new THREE.Float32BufferAttribute(frondPos, 3));
-    palmCrownGeo.setAttribute('normal', new THREE.Float32BufferAttribute(frondNorm, 3));
-    palmCrownGeo.setIndex(frondIdx);
-    palmCrownGeo.computeVertexNormals();
-
-    const dateBarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b543f, roughness: 0.96 }));
-    const dateLeafMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x355e28, roughness: 0.72, side: THREE.DoubleSide }),
-    );
     const pitSoilMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3a3228, roughness: 0.96 }));
 
     const palmMats: THREE.Matrix4[] = [];
+    const palmCols: THREE.Color[] = [];
     const pitMats: THREE.Matrix4[] = [];
     const palmRand = createSeededRandom(27888);
+    const palmTintTmp = new THREE.Color();
 
     for (let d = 11; d < totalLen - 6; d += 22) {
       const f = sampleAtDist(d);
@@ -1192,6 +1156,9 @@ export function buildSalamandreCorniche(
       dummy.updateMatrix();
       palmMats.push(dummy.matrix.clone());
 
+      palmTintTmp.setHSL(0.26 + (palmRand() - 0.5) * 0.05, 0.16, 0.88 + palmRand() * 0.14);
+      palmCols.push(palmTintTmp.clone());
+
       dummy.position.set(px, f.y + 0.24, pz);
       dummy.rotation.set(0, f.yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -1199,9 +1166,15 @@ export function buildSalamandreCorniche(
       pitMats.push(dummy.matrix.clone());
     }
 
-    addInstanced(palmTrunkGeo, dateBarkMat, palmMats, true);
-    addInstanced(palmCollarGeo, dateBarkMat, palmMats, false);
-    addInstanced(palmCrownGeo, dateLeafMat, palmMats, true);
+    addInstanced(palmTrunkGeo, foliagePack.materials.palmBarkMat, palmMats, true);
+    addInstanced(
+      palmCrownGeo,
+      foliagePack.materials.palmFrondMat,
+      palmMats,
+      true,
+      palmCols,
+      foliagePack.materials.palmFrondDepthMat,
+    );
     addInstanced(treePitGeo, pitSoilMat, pitMats, false);
 
     // =========================================================================

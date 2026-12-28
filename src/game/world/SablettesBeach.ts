@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSeededRandom } from '../../utils/math';
 import type { ProceduralTexturePack } from '../../utils/proceduralTextures';
 import type { RapierPhysicsWorld } from '../physics/RapierPhysicsWorld';
+import type { FoliageAssetPack } from './FoliageSystem';
 import type { RoadNetwork } from './RoadNetwork';
 import type { TerrainSystem } from './TerrainSystem';
 
@@ -290,6 +291,7 @@ export function buildSablettesBeach(
   terrain: TerrainSystem,
   textures: ProceduralTexturePack,
   rapier: RapierPhysicsWorld,
+  foliagePack: FoliageAssetPack,
   maxAnisotropy = 8,
 ): SablettesBeachAssets {
   const group = new THREE.Group();
@@ -663,6 +665,7 @@ export function buildSablettesBeach(
     mats: THREE.Matrix4[],
     castShadow = false,
     colors?: THREE.Color[],
+    customDepthMat?: THREE.Material,
   ) => {
     if (mats.length === 0) return;
     const im = new THREE.InstancedMesh(geo, mat, mats.length);
@@ -675,6 +678,7 @@ export function buildSablettesBeach(
     im.computeBoundingSphere();
     im.castShadow = castShadow;
     im.receiveShadow = true;
+    if (customDepthMat) im.customDepthMaterial = customDepthMat;
     group.add(im);
   };
 
@@ -954,56 +958,31 @@ export function buildSablettesBeach(
     yIdx++;
   }
 
-  // Tall Coastal Palm Trees along Sablettes Promenade + Circular Grass Beds
-  const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.34, 8.8, 18));
-  palmTrunkGeo.translate(0, 4.4, 0);
-  const fPos: number[] = [];
-  const fNorm: number[] = [];
-  const fIdx: number[] = [];
-  let vo = 0;
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * Math.PI * 2;
-    const isTop = k % 2 === 0;
-    const len = isTop ? 3.0 : 3.9;
-    const lift = isTop ? 2.3 : 1.4;
-    const droop = isTop ? 0.75 : 2.0;
-    const w = isTop ? 0.48 : 0.56;
-    const cA = Math.cos(a);
-    const sA = Math.sin(a);
-    const px = -sA;
-    const pz = cA;
-    for (let s = 0; s <= 5; s++) {
-      const t = s / 5;
-      const r = t * len;
-      const y = 8.95 + Math.sin(t * Math.PI * 0.8) * lift - t * t * droop;
-      const hw = Math.sin(t * Math.PI) * w + 0.03;
-      fPos.push(
-        cA * r - px * hw, y - hw * 0.25, sA * r - pz * hw,
-        cA * r, y + 0.05, sA * r,
-        cA * r + px * hw, y - hw * 0.25, sA * r + pz * hw,
-      );
-      fNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-      if (s < 5) {
-        const b = vo + s * 3;
-        const nx = b + 3;
-        fIdx.push(b, b + 1, nx, b + 1, nx + 1, nx, b + 1, b + 2, nx + 1, b + 2, nx + 2, nx + 1);
-      }
-    }
-    vo += 18;
-  }
-  const palmCrownGeo = trackGeo(new THREE.BufferGeometry());
-  palmCrownGeo.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
-  palmCrownGeo.setAttribute('normal', new THREE.Float32BufferAttribute(fNorm, 3));
-  palmCrownGeo.setIndex(fIdx);
-  palmCrownGeo.computeVertexNormals();
-
-  const barkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6e5640, roughness: 0.95 }));
-  const leafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x37662a, roughness: 0.7, side: THREE.DoubleSide }));
+  // Tall Coastal Palm Trees along Sablettes Promenade + Circular Grass Beds + Dune Turf
+  const sablettesPalm = foliagePack.createPalmGeometries({
+    height: 8.85,
+    leanX: 0.34,
+    leanZ: 0.16,
+    baseRadius: 0.34,
+    topRadius: 0.2,
+    frondCount: 14,
+    frondLength: 3.9,
+    hasCollar: true,
+  });
+  const palmTrunkGeo = trackGeo(sablettesPalm.trunkGeo);
+  const palmCrownGeo = trackGeo(sablettesPalm.crownGeo);
   const grassBedGeo = trackGeo(new THREE.CylinderGeometry(1.75, 1.85, 0.14, 16));
+  const bedGrassTuftGeo = trackGeo(foliagePack.createGrassTuftGeometry());
 
   const palmMats: THREE.Matrix4[] = [];
+  const palmCols: THREE.Color[] = [];
   const bedMats: THREE.Matrix4[] = [];
+  const bedGrassMats: THREE.Matrix4[] = [];
+  const bedGrassCols: THREE.Color[] = [];
   const pRand = createSeededRandom(27771);
+  const palmTintTmp = new THREE.Color();
+  const grassTintTmp = new THREE.Color();
+
   for (let d = 8; d < totalLen - 6; d += 19) {
     const f = sampleAtDist(d);
     const pOff = f.halfWidth + 2.25;
@@ -1016,15 +995,46 @@ export function buildSablettesBeach(
     dummy.updateMatrix();
     palmMats.push(dummy.matrix.clone());
 
+    palmTintTmp.setHSL(0.26 + (pRand() - 0.5) * 0.05, 0.18, 0.88 + pRand() * 0.14);
+    palmCols.push(palmTintTmp.clone());
+
     dummy.position.set(px, f.y + 0.24, pz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     bedMats.push(dummy.matrix.clone());
+
+    // Add real wind-reactive grass tufts planted inside every Sablettes promenade palm bed
+    for (let t = 0; t < 4; t++) {
+      const ang = (t / 4) * Math.PI * 2 + pRand() * 0.7;
+      const rad = 0.68 + pRand() * 0.72;
+      const gs = 0.62 + pRand() * 0.32;
+      dummy.position.set(px + Math.cos(ang) * rad, f.y + 0.28, pz + Math.sin(ang) * rad);
+      dummy.rotation.set(0, pRand() * Math.PI * 2, 0);
+      dummy.scale.set(gs, gs * (0.8 + pRand() * 0.4), gs);
+      dummy.updateMatrix();
+      bedGrassMats.push(dummy.matrix.clone());
+      grassTintTmp.setHSL(0.25 + (pRand() - 0.5) * 0.05, 0.2, 0.86 + pRand() * 0.16);
+      bedGrassCols.push(grassTintTmp.clone());
+    }
   }
-  addInstanced(palmTrunkGeo, barkMat, palmMats, true);
-  addInstanced(palmCrownGeo, leafMat, palmMats, true);
+  addInstanced(palmTrunkGeo, foliagePack.materials.palmBarkMat, palmMats, true);
+  addInstanced(
+    palmCrownGeo,
+    foliagePack.materials.palmFrondMat,
+    palmMats,
+    true,
+    palmCols,
+    foliagePack.materials.palmFrondDepthMat,
+  );
   addInstanced(grassBedGeo, grassMat, bedMats, false);
+  addInstanced(
+    bedGrassTuftGeo,
+    foliagePack.materials.grassMat,
+    bedGrassMats,
+    false,
+    bedGrassCols,
+  );
 
   // =========================================================================
   // 6. WIDE GOLDEN SAND BEACH (PLAGE SABLETTES): PARASOLS, DUNES, FENCE & LIFEGUARD TOWER
@@ -1120,11 +1130,22 @@ export function buildSablettesBeach(
 
   const fPostGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.1, 0.14));
   const fRailGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.12, 1.0));
-  const bushGeo = trackGeo(new THREE.DodecahedronGeometry(0.95, 2));
-  const bushMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b7c3c, roughness: 0.92 }));
+  const bushGeo = trackGeo(foliagePack.createShrubGeometry());
+  const bushCols = bushMats.map((_, idx) => {
+    const c = new THREE.Color();
+    c.setHSL(0.22 + ((idx * 37) % 10) * 0.008, 0.18, 0.84 + ((idx * 19) % 7) * 0.03);
+    return c;
+  });
   addInstanced(fPostGeo, fenceWoodMat, fencePostMats, false);
   addInstanced(fRailGeo, fenceWoodMat, fenceRailMats, false);
-  addInstanced(bushGeo, bushMat, bushMats, false);
+  addInstanced(
+    bushGeo,
+    foliagePack.materials.shrubMat,
+    bushMats,
+    true,
+    bushCols,
+    foliagePack.materials.shrubDepthMat,
+  );
 
   // Iconic White & Navy Sablettes Beach Lifeguard Watchtower Cabin (image_7a056243)
   const lgf = sampleAtDist(totalLen * 0.48);
